@@ -5,6 +5,8 @@ import {
   CheckSquare,
   Code2,
   Heading1,
+  ImageIcon,
+  Table as TableIcon,
   Heading2,
   Heading3,
   List,
@@ -14,6 +16,8 @@ import {
   Quote,
   Type,
 } from "lucide-react";
+
+export const PICK_IMAGE_EVENT = "notem:pick-image";
 
 export type SlashItem = {
   title: string;
@@ -36,6 +40,17 @@ export const SLASH_ITEMS: SlashItem[] = [
   { title: "Quote", hint: "Capture a quote", icon: Quote, keywords: ["blockquote", ">"], run: (e, r) => chain(e, r).toggleBlockquote().run() },
   { title: "Code", hint: "Code block", icon: Code2, keywords: ["codeblock", "```", "pre"], run: (e, r) => chain(e, r).toggleCodeBlock().run() },
   { title: "Divider", hint: "Visual separator", icon: Minus, keywords: ["hr", "line", "---", "separator"], run: (e, r) => chain(e, r).setHorizontalRule().run() },
+  { title: "Table", hint: "Simple table", icon: TableIcon, keywords: ["grid", "rows", "columns"], run: (e, r) => chain(e, r).insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() },
+  {
+    title: "Image",
+    hint: "Upload from your Mac",
+    icon: ImageIcon,
+    keywords: ["picture", "photo", "img", "upload"],
+    run: (e, r) => {
+      chain(e, r).run();
+      window.dispatchEvent(new CustomEvent(PICK_IMAGE_EVENT));
+    },
+  },
 ];
 
 export function filterSlashItems(query: string): SlashItem[] {
@@ -77,7 +92,7 @@ const SlashList = forwardRef<ListHandle, SuggestionProps<SlashItem>>(function Sl
   }
   return (
     <div ref={listRef} className="slash-menu max-h-80 w-72 overflow-y-auto p-1">
-      <div className="px-2 pb-1 pt-1.5 text-[11px] font-medium text-neutral-400">Basic blocks</div>
+      <div className="px-2 pb-1 pt-1.5 text-[11px] font-medium text-neutral-400">Blocks</div>
       {props.items.map((item, i) => {
         const Icon = item.icon;
         return (

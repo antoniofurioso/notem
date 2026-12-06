@@ -44,6 +44,8 @@ describe("markdown round-trip (canonical style is stable)", () => {
     "## Heading 2\n\n### Heading 3\n\n- one\n- two\n  - nested\n\n1. first\n2. second\n",
     "- [ ] todo\n- [x] done\n",
     "> A quote\n\n---\n\n```js\nconst x = 1;\n```\n",
+    "![](attachments/pic.png)\n",
+    "| Name  | Qty |\n| ----- | --- |\n| Apple | 3   |\n| Pear  | 10  |\n",
   ];
   for (const raw of canonical) {
     it(JSON.stringify(raw.slice(0, 30)), () => {
@@ -77,6 +79,16 @@ describe("tidy", () => {
       { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "b" }] },
     ] });
     expect(finalizeBody(ed.getMarkdown(), "x\n")).toBe("a\n\n## b\n");
+    ed.destroy();
+  });
+});
+
+describe("table insert", () => {
+  it("serializes a new table as GFM", () => {
+    const ed = mk("");
+    ed.commands.insertTable({ rows: 2, cols: 2, withHeaderRow: true });
+    const md = finalizeBody(ed.getMarkdown(), "");
+    expect(md).toMatch(/^\|.*\|\n\| *-+ *\| *-+ *\|\n\|.*\|\n$/);
     ed.destroy();
   });
 });

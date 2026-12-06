@@ -17,6 +17,9 @@ export const api = {
   rename: (path: string, newName: string) => invoke<string>("rename", { path, newName }),
   movePath: (path: string, destDir: string) => invoke<string>("move_path", { path, destDir }),
   trash: (path: string) => invoke<void>("trash", { path }),
+  importAttachment: (notePath: string, src: string) => invoke<string>("import_attachment", { notePath, src }),
+  saveAttachment: (notePath: string, name: string, bytes: Uint8Array) =>
+    invoke<string>("save_attachment", { notePath, name, bytes: Array.from(bytes) }),
 };
 
 export const parentDir = (p: string) => p.slice(0, p.lastIndexOf("/")) || "/";

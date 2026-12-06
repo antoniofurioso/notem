@@ -15,7 +15,7 @@
 
 ## Why Notem
 
-- **Writes like Notion.** Type `/` for headings, lists, to-dos, quotes, code and dividers. Markdown shortcuts (`# `, `- `, `[] `, `> `, ```` ``` ````, `---`) work as you type.
+- **Writes like Notion.** Type `/` for headings, lists, to-dos, quotes, code, dividers, tables and images. Select text for a bold / italic / strike / code / link toolbar. Paste or drop images; they're copied into an `attachments/` folder next to the note. Markdown shortcuts (`# `, `- `, `[] `, `> `, ```` ``` ````, `---`) work as you type.
 - **Files are the truth.** Every note is a plain Markdown file on disk. Delete Notem and your notes still open in any editor.
 - **Works with your Obsidian vault.** Open an existing vault as-is.
 - **Light and fast.** ~5 MB app, native window, built with Tauri.
@@ -58,7 +58,8 @@ Right-click in the sidebar to create notes and folders, rename, or move to Trash
 - [x] Open a folder, sidebar tree, autosaving editor
 - [x] Notion-style WYSIWYG editor (files untouched unless you edit)
 - [x] `/` slash menu, light / dark theme
-- [ ] Selection toolbar, tables, callouts, images
+- [x] Selection toolbar with links, GFM tables, images
+- [ ] Callouts
 - [ ] `[[wikilinks]]` and frontmatter properties
 - [ ] Quick open (⌘P) and full-text search (⌘⇧F)
 - [ ] Live file watching

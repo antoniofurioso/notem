@@ -2,7 +2,7 @@ mod vault;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use tauri::State;
+use tauri::{Manager, State};
 use vault::{ensure_inside, Node, Result};
 
 #[derive(Default)]
@@ -24,11 +24,13 @@ fn s(p: PathBuf) -> String {
 }
 
 #[tauri::command]
-fn open_folder(state: State<AppState>, path: String) -> Result<String> {
+fn open_folder(app: tauri::AppHandle, state: State<AppState>, path: String) -> Result<String> {
     let root = Path::new(&path).canonicalize().map_err(|e| e.to_string())?;
     if !root.is_dir() {
         return Err("not a folder".into());
     }
+    // Let the webview show images from this folder (asset scope starts empty).
+    app.asset_protocol_scope().allow_directory(&root, true).map_err(|e| e.to_string())?;
     *state.root.lock().unwrap() = Some(root.clone());
     Ok(s(root))
 }
@@ -88,6 +90,29 @@ fn trash(state: State<AppState>, path: String) -> Result<()> {
     vault::trash(&p)
 }
 
+const IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp", "heic", "tiff"];
+
+/// Copy a file the user picked (anywhere on disk) into the note's attachments folder.
+#[tauri::command]
+async fn import_attachment(state: State<'_, AppState>, note_path: String, src: String) -> Result<String> {
+    let note = state.check(&note_path)?;
+    let src = PathBuf::from(src);
+    let name = src.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = src.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if !IMAGE_EXTS.contains(&ext.as_str()) {
+        return Err("only images can be attached".into());
+    }
+    let bytes = std::fs::read(&src).map_err(|e| e.to_string())?;
+    vault::save_attachment(&note, &name, &bytes)
+}
+
+/// Save pasted / dropped image bytes into the note's attachments folder.
+#[tauri::command]
+async fn save_attachment(state: State<'_, AppState>, note_path: String, name: String, bytes: Vec<u8>) -> Result<String> {
+    let note = state.check(&note_path)?;
+    vault::save_attachment(&note, &name, &bytes)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -103,7 +128,9 @@ pub fn run() {
             create_folder,
             rename,
             move_path,
-            trash
+            trash,
+            import_attachment,
+            save_attachment
         ])
         .run(tauri::generate_context!())
         .expect("error while running Notem");

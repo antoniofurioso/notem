@@ -1,28 +1,69 @@
-import { EditorContent, useEditor } from "@tiptap/react";
-import { useMemo, useRef, useState } from "react";
+import { Editor, EditorContent, useEditor } from "@tiptap/react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { open as openDialog, message } from "@tauri-apps/plugin-dialog";
 import { ChevronRight } from "lucide-react";
 import { editorExtensions } from "./extensions";
-import { SlashCommand } from "./slash";
+import { PICK_IMAGE_EVENT, SlashCommand } from "./slash";
+import { SelectionToolbar, TableToolbar } from "./Toolbars";
+import { api, parentDir } from "../lib/api";
 import { finalizeBody, frontmatterLines, splitFrontmatter } from "./markdown";
 
-type Props = { value: string; onChange: (raw: string) => void };
+type Props = { path: string; value: string; onChange: (raw: string) => void };
+
+const IMAGE_EXTS = ["png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp", "heic", "tiff"];
+
+/** Save image files into the note's attachments/ and insert them at `pos` (or the cursor). */
+async function insertImageFiles(editor: Editor, notePath: string, files: File[], pos?: number) {
+  for (const file of files) {
+    try {
+      const ext = file.type.split("/")[1]?.replace("jpeg", "jpg").replace("svg+xml", "svg") || "png";
+      const name = file.name && file.name !== "image.png" ? file.name : `Pasted image ${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.${ext}`;
+      const rel = await api.saveAttachment(notePath, name, new Uint8Array(await file.arrayBuffer()));
+      const node = { type: "image", attrs: { src: rel, alt: "" } };
+      if (pos !== undefined) editor.chain().focus().insertContentAt(pos, node).run();
+      else editor.chain().focus().insertContent(node).run();
+    } catch (e) {
+      message(String(e), { title: "Couldn't add image", kind: "error" });
+    }
+  }
+}
+
+const imageFiles = (list: FileList | null | undefined) => Array.from(list ?? []).filter((f) => f.type.startsWith("image/"));
 
 /**
  * WYSIWYG Markdown editor. Mount with `key={path}` so each note gets a fresh
  * editor (and undo history). The file is only rewritten after a real edit,
  * so opening a note never changes it on disk.
  */
-export function NoteEditor({ value, onChange }: Props) {
+export function NoteEditor({ path, value, onChange }: Props) {
   const initial = useMemo(() => splitFrontmatter(value), []); // eslint-disable-line react-hooks/exhaustive-deps
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
 
   const editor = useEditor({
-    extensions: [...editorExtensions(), SlashCommand],
+    extensions: [...editorExtensions(parentDir(path)), SlashCommand],
     content: initial.body,
     contentType: "markdown",
     autofocus: "start",
-    editorProps: { attributes: { class: "notem-prose", spellcheck: "true" } },
+    editorProps: {
+      attributes: { class: "notem-prose", spellcheck: "true" },
+      handlePaste: (view, event) => {
+        const files = imageFiles(event.clipboardData?.files);
+        if (!files.length || !editorRef.current) return false;
+        event.preventDefault();
+        insertImageFiles(editorRef.current, path, files);
+        void view;
+        return true;
+      },
+      handleDrop: (view, event, _slice, moved) => {
+        const files = imageFiles((event as DragEvent).dataTransfer?.files);
+        if (moved || !files.length || !editorRef.current) return false;
+        event.preventDefault();
+        const at = view.posAtCoords({ left: event.clientX, top: event.clientY });
+        insertImageFiles(editorRef.current, path, files, at?.pos);
+        return true;
+      },
+    },
     onUpdate: ({ editor, transaction }) => {
       if (!transaction.docChanged) return;
       const body = finalizeBody(editor.getMarkdown(), initial.body);
@@ -30,10 +71,37 @@ export function NoteEditor({ value, onChange }: Props) {
     },
   });
 
+  const editorRef = useRef<Editor | null>(null);
+  editorRef.current = editor;
+
+  // "/" → Image: pick files and copy them into attachments/.
+  useEffect(() => {
+    const pick = async () => {
+      const picked = await openDialog({
+        multiple: true,
+        title: "Insert image",
+        filters: [{ name: "Images", extensions: IMAGE_EXTS }],
+      });
+      const list = Array.isArray(picked) ? picked : picked ? [picked] : [];
+      for (const src of list) {
+        try {
+          const rel = await api.importAttachment(path, src);
+          editor?.chain().focus().insertContent({ type: "image", attrs: { src: rel, alt: "" } }).run();
+        } catch (e) {
+          message(String(e), { title: "Couldn't add image", kind: "error" });
+        }
+      }
+    };
+    window.addEventListener(PICK_IMAGE_EVENT, pick);
+    return () => window.removeEventListener(PICK_IMAGE_EVENT, pick);
+  }, [editor, path]);
+
   return (
     <div className="pb-[40vh]">
       {initial.frontmatter && <Properties frontmatter={initial.frontmatter} />}
       <EditorContent editor={editor} />
+      {editor && <SelectionToolbar editor={editor} />}
+      {editor && <TableToolbar editor={editor} />}
     </div>
   );
 }

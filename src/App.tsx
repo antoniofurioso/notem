@@ -248,7 +248,7 @@ export default function App() {
               </div>
             ) : (
               <div className="mx-auto max-w-[720px] px-12 pt-6">
-                <NoteEditor key={note.path} value={note.content} onChange={note.change} />
+                <NoteEditor key={note.path} path={note.path} value={note.content} onChange={note.change} />
               </div>
             )
           ) : (

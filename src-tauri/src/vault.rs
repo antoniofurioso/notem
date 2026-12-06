@@ -215,6 +215,57 @@ pub fn move_into(p: &Path, dest_dir: &Path) -> Result<PathBuf> {
     Ok(dest)
 }
 
+fn slug(s: &str) -> String {
+    let mut out: String = s
+        .chars()
+        .map(|c| if c.is_alphanumeric() || matches!(c, '_' | '-') { c } else { '-' })
+        .collect();
+    while out.contains("--") {
+        out = out.replace("--", "-");
+    }
+    out.trim_matches('-').to_string()
+}
+
+/// Safe `(stem, ext)` for an attachment: letters, digits, `-`, `_`; anything else becomes `-`.
+pub fn sanitize_file_name(name: &str) -> (String, Option<String>) {
+    let base = Path::new(name).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let (stem, ext) = match base.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() => (s, Some(e)),
+        _ => (base.as_str(), None),
+    };
+    let stem = slug(stem);
+    let ext = ext.map(|e| slug(e).to_lowercase()).filter(|e| !e.is_empty());
+    (if stem.is_empty() { "image".into() } else { stem }, ext)
+}
+
+/// Write `bytes` into `<note dir>/attachments/` under a unique name.
+/// Returns the Markdown link target relative to the note, e.g. `attachments/pic.png`.
+pub fn save_attachment(note: &Path, name: &str, bytes: &[u8]) -> Result<String> {
+    let dir = note.parent().ok_or("no parent")?.join("attachments");
+    fs::create_dir_all(&dir).map_err(err)?;
+    let (stem, ext) = sanitize_file_name(name);
+    let file_name = |i: u32| {
+        let s = if i == 1 { stem.clone() } else { format!("{stem}-{i}") };
+        match &ext {
+            Some(e) => format!("{s}.{e}"),
+            None => s,
+        }
+    };
+    for i in 1..10_000 {
+        let dest = dir.join(file_name(i));
+        match fs::OpenOptions::new().write(true).create_new(true).open(&dest) {
+            Ok(mut f) => {
+                f.write_all(bytes).map_err(err)?;
+                f.sync_all().map_err(err)?;
+                return Ok(format!("attachments/{}", file_name(i)));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(err(e)),
+        }
+    }
+    Err("too many attachments with this name".into())
+}
+
 /// Move to the system Trash (never a hard delete).
 pub fn trash(p: &Path) -> Result<()> {
     #[allow(unused_mut)]
@@ -283,6 +334,16 @@ mod tests {
         assert!(m.exists() && !r.exists());
         assert!(move_into(&root.join("b"), &root.join("b/sub")).is_err());
         assert!(rename(&root.join("a.md"), "../x").is_err());
+    }
+
+    #[test]
+    fn attachments_unique_and_sanitized() {
+        let (_t, root) = setup();
+        let note = root.join("b/sub/deep.md");
+        assert_eq!(save_attachment(&note, "My Pic (1).PNG", b"x").unwrap(), "attachments/My-Pic-1.png");
+        assert_eq!(save_attachment(&note, "My Pic (1).PNG", b"y").unwrap(), "attachments/My-Pic-1-2.png");
+        assert_eq!(save_attachment(&note, "../../evil.png", b"z").unwrap(), "attachments/evil.png");
+        assert!(root.join("b/sub/attachments/evil.png").exists());
     }
 
     #[test]

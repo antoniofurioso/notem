@@ -11,10 +11,13 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@floating-ui/dom": "^1.8.0",
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-dialog": "^2",
     "@tauri-apps/plugin-store": "^2",
+    "@tiptap/extension-image": "^3.35.1",
     "@tiptap/extension-list": "^3.35.1",
+    "@tiptap/extension-table": "^3.35.1",
     "@tiptap/extensions": "^3.35.1",
     "@tiptap/markdown": "^3.35.1",
     "@tiptap/pm": "^3.35.1",

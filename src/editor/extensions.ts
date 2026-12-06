@@ -2,7 +2,38 @@ import StarterKit from "@tiptap/starter-kit";
 import { Markdown } from "@tiptap/markdown";
 import { TaskItem, TaskList } from "@tiptap/extension-list";
 import { Placeholder } from "@tiptap/extensions";
-import { Extension, type AnyExtension } from "@tiptap/core";
+import { Extension, mergeAttributes, type AnyExtension } from "@tiptap/core";
+import { TableKit } from "@tiptap/extension-table";
+import Image from "@tiptap/extension-image";
+import { convertFileSrc } from "@tauri-apps/api/core";
+
+/** Turn a Markdown image target (relative to the note) into a URL the webview can load. */
+export function resolveImageSrc(src: string, baseDir: string): string {
+  if (!src || /^(https?:|data:|blob:|asset:|tauri:)/i.test(src) || !baseDir) return src;
+  let rel = src;
+  try {
+    rel = decodeURI(src);
+  } catch {
+    /* keep as-is */
+  }
+  const abs = rel.startsWith("/") ? rel : `${baseDir}/${rel.replace(/^\.\//, "")}`;
+  try {
+    return convertFileSrc(abs);
+  } catch {
+    return src; // not running inside Tauri (tests)
+  }
+}
+
+/** Image whose `src` stays relative in Markdown but renders through the asset protocol. */
+const NoteImage = Image.extend<{ baseDir: string } & Record<string, any>>({
+  addOptions() {
+    return { ...this.parent?.(), baseDir: "" };
+  },
+  renderHTML({ HTMLAttributes }) {
+    const src = resolveImageSrc(HTMLAttributes.src ?? "", this.options.baseDir);
+    return ["img", mergeAttributes(this.options.HTMLAttributes, HTMLAttributes, { src })];
+  },
+});
 
 /** Notion behaviour: Enter on an empty line inside a quote leaves the quote. */
 const QuoteExit = Extension.create({
@@ -20,7 +51,7 @@ const QuoteExit = Extension.create({
 });
 
 /** Schema + Markdown support shared by the app editor and the tests. */
-export function baseExtensions(): AnyExtension[] {
+export function baseExtensions(baseDir = ""): AnyExtension[] {
   return [
     StarterKit.configure({
       heading: { levels: [1, 2, 3, 4, 5, 6] },
@@ -29,13 +60,15 @@ export function baseExtensions(): AnyExtension[] {
     }),
     TaskList,
     TaskItem.configure({ nested: true }),
+    TableKit.configure({ table: { resizable: false } }),
+    NoteImage.configure({ baseDir, inline: false, allowBase64: false }),
     Markdown.configure({ indentation: { style: "space", size: 2 } }),
   ];
 }
 
-export function editorExtensions(): AnyExtension[] {
+export function editorExtensions(baseDir: string): AnyExtension[] {
   return [
-    ...baseExtensions(),
+    ...baseExtensions(baseDir),
     QuoteExit,
     Placeholder.configure({
       placeholder: ({ node }) =>
