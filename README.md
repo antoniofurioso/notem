@@ -5,7 +5,7 @@
 <h1 align="center">Notem</h1>
 
 <p align="center">
-  A free, open-source, minimal Mac notes app.<br/>
+  A free, open-source alternative to Obsidian and Notion.<br/>
   Your notes are plain <code>.md</code> files in any folder you choose. No accounts, no cloud, no lock-in.
 </p>
 
