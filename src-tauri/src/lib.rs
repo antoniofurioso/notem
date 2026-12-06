@@ -195,7 +195,8 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         &[
             &item("new-note", "New Note", Some("CmdOrCtrl+N"))?,
             &item("new-tab", "New Tab", Some("CmdOrCtrl+T"))?,
-            &item("open-folder", "Open Folder…", Some("CmdOrCtrl+O"))?,
+            &item("open-folder", "Add Workspace…", Some("CmdOrCtrl+O"))?,
+            &item("switch-workspace", "Switch Workspace…", Some("CmdOrCtrl+Alt+O"))?,
             &PredefinedMenuItem::separator(app)?,
             &item("quick-open", "Quick Open…", Some("CmdOrCtrl+P"))?,
             &item("search", "Search in Folder…", Some("CmdOrCtrl+Shift+F"))?,

@@ -54,7 +54,7 @@ export function Settings({ theme, setTheme, folder, onChangeFolder, onClose }: P
           ))}
         </div>
 
-        <div className="mb-1.5 text-[12px] font-medium text-neutral-500">Notes folder</div>
+        <div className="mb-1.5 text-[12px] font-medium text-neutral-500">Workspace folder</div>
         <div className="flex items-center gap-2">
           <div className="min-w-0 flex-1 truncate rounded-md bg-black/[.04] px-2.5 py-1.5 font-mono text-[12px] dark:bg-white/[.06]" title={folder ?? ""}>
             {folder ?? "None"}
@@ -63,7 +63,7 @@ export function Settings({ theme, setTheme, folder, onChangeFolder, onClose }: P
             onClick={onChangeFolder}
             className="shrink-0 rounded-md border border-black/10 px-2.5 py-1.5 text-[13px] hover:bg-black/[.04] dark:border-white/10 dark:hover:bg-white/[.06]"
           >
-            Change…
+            Add workspace…
           </button>
         </div>
       </div>

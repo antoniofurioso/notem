@@ -18,10 +18,12 @@ import * as L from "./workspace/layout";
 import { NotePane, LinkHandlers } from "./workspace/NotePane";
 import { TabBar } from "./workspace/TabBar";
 import { Outline } from "./workspace/Outline";
+import { ManageWorkspaces, WorkspaceMenu, WorkspacePalette } from "./workspace/WorkspaceSwitcher";
+import { Workspace, addWorkspace, listWorkspaces, removeWorkspace, renameWorkspace } from "./lib/workspaces";
 
 const showError = (e: unknown) => message(String(e), { title: "Notem", kind: "error" });
 
-type Panel = null | "settings" | "quick-open" | "search";
+type Panel = null | "settings" | "quick-open" | "search" | "workspaces" | "manage-workspaces";
 
 export default function App() {
   const [root, setRoot] = useState<string | null>(null);
@@ -33,6 +35,7 @@ export default function App() {
   const [theme, setThemeState] = useState<Theme>("system");
   const [panel, setPanel] = useState<Panel>(null);
   const [importState, setImportState] = useState<ImportState | null>(null);
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
 
   // Workspace: panes of tabs
   const [layout, setLayout] = useState<L.Layout>(L.emptyLayout);
@@ -80,6 +83,7 @@ export default function App() {
       setLayout(L.emptyLayout());
       const canonical = await api.openFolder(path);
       setRoot(canonical);
+      setWorkspaces(await addWorkspace(canonical));
       const t = await refresh();
       const s = await store();
       await s.set("lastFolder", canonical);
@@ -95,14 +99,28 @@ export default function App() {
     [refresh],
   );
 
+  /** Add a folder as a workspace and switch to it. */
   const pickFolder = useCallback(async () => {
-    const picked = await openDialog({ directory: true, multiple: false, title: "Open folder" });
+    const picked = await openDialog({ directory: true, multiple: false, title: "Add workspace (choose a folder)" });
     if (typeof picked === "string") await loadFolder(picked).catch(showError);
   }, [loadFolder]);
+
+  const switchWorkspace = useCallback(
+    async (path: string) => {
+      setPanel(null);
+      try {
+        await loadFolder(path);
+      } catch (e) {
+        showError(`Couldn't open "${path}". The folder may have been moved or deleted.\n\n${e}`);
+      }
+    },
+    [loadFolder],
+  );
 
   // Reopen last folder on launch.
   useEffect(() => {
     (async () => {
+      setWorkspaces(await listWorkspaces());
       const last = await (await store()).get<string>("lastFolder");
       if (last) await loadFolder(last).catch(() => {});
       setBooting(false);
@@ -305,6 +323,8 @@ export default function App() {
         return setLayout(L.splitRight);
       case "open-folder":
         return pickFolder();
+      case "switch-workspace":
+        return setPanel((p) => (p === "workspaces" ? null : "workspaces"));
       case "import-notion":
         return importNotion();
     }
@@ -339,6 +359,7 @@ export default function App() {
         : k === "p" && !e.shiftKey ? "quick-open"
         : k === "f" && e.shiftKey ? "search"
         : k === "m" && e.shiftKey ? "source-mode"
+        : e.code === "KeyO" && e.altKey ? "switch-workspace"
         : k === "o" && e.shiftKey ? "toggle-outline"
         : e.key === "\\" && e.altKey ? "split-right"
         : e.key === "\\" ? "toggle-sidebar"
@@ -379,11 +400,25 @@ export default function App() {
         <div data-tauri-drag-region className="fixed inset-x-0 top-0 h-12" />
         <h1 className="text-2xl font-semibold tracking-tight">Notem</h1>
         <p className="text-sm text-neutral-500">Your notes are plain Markdown files in a folder you choose.</p>
+        {workspaces.length > 0 && (
+          <div className="w-72 rounded-lg border border-black/10 p-1 dark:border-white/10">
+            {workspaces.map((w) => (
+              <button
+                key={w.path}
+                onClick={() => switchWorkspace(w.path)}
+                title={w.path}
+                className="block w-full truncate rounded-md px-3 py-1.5 text-left text-[13px] hover:bg-black/[.05] dark:hover:bg-white/[.07]"
+              >
+                {w.name}
+              </button>
+            ))}
+          </div>
+        )}
         <button
           onClick={pickFolder}
           className="rounded-lg bg-neutral-900 px-4 py-2 text-sm font-medium text-white hover:bg-neutral-700 dark:bg-white dark:text-neutral-900 dark:hover:bg-neutral-200"
         >
-          Open folder…
+          {workspaces.length ? "Add workspace…" : "Open folder…"}
         </button>
       </div>
     );
@@ -422,6 +457,13 @@ export default function App() {
       {sidebarOpen && (
         <aside className="flex w-64 shrink-0 flex-col border-r border-black/[.06] bg-neutral-50 dark:border-white/[.06] dark:bg-neutral-950">
           <div data-tauri-drag-region className="h-11 shrink-0" />
+          <WorkspaceMenu
+            current={root}
+            workspaces={workspaces}
+            onSwitch={switchWorkspace}
+            onAdd={pickFolder}
+            onManage={() => setPanel("manage-workspaces")}
+          />
           <button
             onClick={() => setPanel("quick-open")}
             className="mx-3 mb-2 flex items-center gap-2 rounded-md border border-black/[.06] bg-white px-2.5 py-1.5 text-left text-[13px] text-neutral-400 hover:text-neutral-600 dark:border-white/[.06] dark:bg-white/[.04] dark:hover:text-neutral-300"
@@ -530,6 +572,18 @@ export default function App() {
             setJump({ pane: paneId, jump: j });
             setLayout(l);
           }}
+          onClose={() => setPanel(null)}
+        />
+      )}
+      {panel === "workspaces" && (
+        <WorkspacePalette current={root} workspaces={workspaces} onSwitch={switchWorkspace} onClose={() => setPanel(null)} />
+      )}
+      {panel === "manage-workspaces" && (
+        <ManageWorkspaces
+          current={root}
+          workspaces={workspaces}
+          onRename={async (p, n) => setWorkspaces(await renameWorkspace(p, n))}
+          onRemove={async (p) => setWorkspaces(await removeWorkspace(p))}
           onClose={() => setPanel(null)}
         />
       )}

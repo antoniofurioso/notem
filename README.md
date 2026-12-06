@@ -17,6 +17,7 @@
 
 - **Writes like Notion.** Type `/` for headings, lists, to-dos, quotes, code, dividers, tables and images. Select text for a bold / italic / strike / code / link toolbar. Paste or drop images; they're copied into an `attachments/` folder next to the note. Markdown shortcuts (`# `, `- `, `[] `, `> `, ```` ``` ````, `---`) work as you type.
 - **Obsidian-friendly.** `[[wikilinks]]` are clickable (typing `[[` suggests notes), `> [!note]` callouts render as callouts, YAML frontmatter is kept byte-for-byte in a collapsible Properties block.
+- **Workspaces.** Keep several folders (like Obsidian vaults) and switch between them from the sidebar header or ⌘⌥O. Each remembers its own tabs.
 - **Tabs, split view and outline.** Open notes in tabs (⌘-click or ⌘T), view two side by side (⌘⌥\\), and show a clickable table of contents on the right (⌘⇧O). Your tabs come back when you reopen the folder.
 - **Fast search.** ⌘P fuzzy-finds notes by title; ⌘⇧F searches every note's text in Rust (~50 ms over 5,000 notes) and jumps to the match.
 - **Imports Notion.** File → Import Notion export… turns a Notion "Markdown & CSV" zip into clean Markdown: IDs stripped from names, links and images fixed, databases become tables (shown right inside the page that contained them), row pages get frontmatter. Links between pages work: click to open, web links open in your browser.
@@ -59,7 +60,8 @@ Requires macOS 11 or later (Apple Silicon and Intel).
 | ⌘⇧O | Outline (table of contents) |
 | ⌘P | Quick open |
 | ⌘⇧F | Search in all notes |
-| ⌘O | Open folder |
+| ⌘O | Add workspace (open a folder) |
+| ⌘⌥O | Switch workspace |
 | ⌘\ | Toggle sidebar |
 | ⌘⇧M | Toggle Markdown source |
 | ⌘, | Settings (light / dark / system theme) |

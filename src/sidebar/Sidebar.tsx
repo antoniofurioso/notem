@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronRight, FileText, Folder, FolderOpen } from "lucide-react";
 import { ContextMenu, MenuItem } from "../components/ContextMenu";
-import { TreeNode, baseName, isWithin, parentDir } from "../lib/api";
+import { TreeNode, isWithin, parentDir } from "../lib/api";
 
 export type SidebarActions = {
   /** mode: replace current tab, new tab (⌘-click) or the pane to the right */
@@ -159,9 +159,6 @@ export function Sidebar({ tree, activePath, renaming, setRenaming, actions }: Pr
       }}
       {...dropProps(tree.path)}
     >
-      <div className="px-4 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-neutral-400" title={tree.path}>
-        {baseName(tree.path)}
-      </div>
       {tree.children?.map((c) => renderNode(c, 0))}
       {tree.children?.length === 0 && (
         <div className="px-4 py-2 text-[13px] text-neutral-400">No notes yet. Press ⌘N.</div>
