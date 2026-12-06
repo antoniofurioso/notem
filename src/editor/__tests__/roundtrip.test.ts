@@ -47,6 +47,8 @@ describe("markdown round-trip (canonical style is stable)", () => {
     "![](attachments/pic.png)\n",
     "See [[My Note]] and [[Folder/Other|alias]], snake_case, a < b & c, [x] and 5 * 3.\n",
     "> [!note]\n> Body text\n",
+    "# Tasks\n\n```notem-database\nsource: Tasks\nview: board\ncolumns: [Status, Due]\n```\n\nAfter.\n",
+    "```js\nconst db = 1;\n```\n",
     "> [!warning] Title\n>\n> Body\n",
     "| Name  | Qty |\n| ----- | --- |\n| Apple | 3   |\n| Pear  | 10  |\n",
   ];
@@ -155,5 +157,31 @@ describe("resolveHref", () => {
     expect(resolveHref("../../etc/passwd", "/v/Home.md", root, notes)).toBeNull();
     expect(resolveHref("file:///etc", "/v/Home.md", root, notes)).toBeNull();
     expect(resolveHref("Home/pic.png", "/v/Home.md", root, notes)).toEqual({ kind: "file", path: "/v/Home/pic.png" });
+  });
+});
+
+import { tableAsDatabase } from "../Toolbars";
+
+describe("tableAsDatabase", () => {
+  const paths = ["/v/Home.md", "/v/Home/Tasks/Write spec.md", "/v/Home/Tasks/Ship it.md", "/v/Other/X.md"];
+  const tableOf = (md: string) => {
+    const ed = mk(md);
+    let t: any = null;
+    ed.state.doc.descendants((n) => {
+      if (n.type.name === "table") t = n;
+      return !t;
+    });
+    ed.destroy();
+    return t;
+  };
+  it("table whose first column links into one folder → config", () => {
+    const t = tableOf("| Name | Status |\n| --- | --- |\n| [Write spec](Home/Tasks/Write%20spec.md) | Done |\n| [Ship it](Home/Tasks/Ship%20it.md) | Todo |\n");
+    expect(tableAsDatabase(t, "/v/Home.md", "/v", paths)).toBe('source: "Home/Tasks"\ntitle: "Name"\ncolumns: ["Status"]\nview: table');
+  });
+  it("plain or mixed tables → null", () => {
+    expect(tableAsDatabase(tableOf("| A | B |\n| --- | --- |\n| x | y |\n"), "/v/Home.md", "/v", paths)).toBeNull();
+    expect(
+      tableAsDatabase(tableOf("| N |\n| --- |\n| [a](Home/Tasks/Ship%20it.md) |\n| [b](Other/X.md) |\n"), "/v/Home.md", "/v", paths),
+    ).toBeNull();
   });
 });

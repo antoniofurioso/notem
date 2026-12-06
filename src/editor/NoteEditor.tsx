@@ -1,13 +1,17 @@
 import { Editor, EditorContent, useEditor } from "@tiptap/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { open as openDialog, message } from "@tauri-apps/plugin-dialog";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, Plus, X } from "lucide-react";
+import { PropValue, readProps, setProp } from "../lib/frontmatter";
+import { inferType, isEmpty } from "../database/model";
+import { CellEditor, ValueView } from "../database/cells";
 import { editorExtensions } from "./extensions";
-import { NoteRef, PICK_IMAGE_EVENT, SlashCommand, WikiSuggest } from "./slash";
+import { NEW_DATABASE_EVENT, NoteRef, PICK_IMAGE_EVENT, SlashCommand, WikiSuggest } from "./slash";
+import { NoteContext, NoteCtx } from "./NoteContext";
 import { ObsidianSyntax } from "./obsidian";
 import type { Jump } from "../search/SearchPanel";
 import { SelectionToolbar, TableToolbar } from "./Toolbars";
-import { api, parentDir } from "../lib/api";
+import { api, noteTitle, parentDir } from "../lib/api";
 import { finalizeBody, frontmatterLines, splitFrontmatter } from "./markdown";
 
 type Props = {
@@ -21,6 +25,8 @@ type Props = {
   openHref: (href: string, newTab: boolean) => void;
   /** Reports the live editor (for the outline). */
   onEditor?: (editor: Editor | null) => void;
+  /** For blocks that need the app (database views). */
+  ctx: NoteCtx;
   /** Search hit to select and scroll to after opening. */
   jumpTo?: Jump | null;
 };
@@ -50,10 +56,14 @@ const imageFiles = (list: FileList | null | undefined) => Array.from(list ?? [])
  * editor (and undo history). The file is only rewritten after a real edit,
  * so opening a note never changes it on disk.
  */
-export function NoteEditor({ path, value, onChange, notes, linkExists, openLink, openHref, jumpTo, onEditor }: Props) {
+export function NoteEditor({ path, value, onChange, notes, linkExists, openLink, openHref, jumpTo, onEditor, ctx }: Props) {
   const live = useRef({ notes, linkExists, openLink, openHref });
   live.current = { notes, linkExists, openLink, openHref };
   const initial = useMemo(() => splitFrontmatter(value), []); // eslint-disable-line react-hooks/exhaustive-deps
+  // frontmatter and body are saved separately: editing a property never re-serializes the body
+  const [frontmatter, setFrontmatter] = useState(initial.frontmatter);
+  const fmRef = useRef(initial.frontmatter);
+  const bodyRef = useRef(initial.body);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
 
@@ -92,8 +102,8 @@ export function NoteEditor({ path, value, onChange, notes, linkExists, openLink,
     },
     onUpdate: ({ editor, transaction }) => {
       if (!transaction.docChanged) return;
-      const body = finalizeBody(editor.getMarkdown(), initial.body);
-      onChangeRef.current(initial.frontmatter + body);
+      bodyRef.current = finalizeBody(editor.getMarkdown(), initial.body);
+      onChangeRef.current(fmRef.current + bodyRef.current);
     },
   });
 
@@ -136,7 +146,8 @@ export function NoteEditor({ path, value, onChange, notes, linkExists, openLink,
 
   // "/" → Image: pick files and copy them into attachments/.
   useEffect(() => {
-    const pick = async () => {
+    const pick = async (ev: Event) => {
+      if ((ev as CustomEvent).detail !== editor) return; // only the editor the user typed in (split view)
       const picked = await openDialog({
         multiple: true,
         title: "Insert image",
@@ -156,32 +167,149 @@ export function NoteEditor({ path, value, onChange, notes, linkExists, openLink,
     return () => window.removeEventListener(PICK_IMAGE_EVENT, pick);
   }, [editor, path]);
 
+  // "/" → Database: a new folder next to the note holds the rows.
+  useEffect(() => {
+    const create = async (ev: Event) => {
+      if ((ev as CustomEvent).detail !== editor) return; // only the editor the user typed in (split view)
+      try {
+        const dir = await api.createFolder(parentDir(path), "Untitled database");
+        const source = dir.slice(parentDir(path).length + 1);
+        editor
+          ?.chain()
+          .focus()
+          .insertContent({ type: "notemDatabase", attrs: { config: `source: ${JSON.stringify(source)}\nview: table` } })
+          .run();
+      } catch (e) {
+        message(String(e), { title: "Couldn't create the database", kind: "error" });
+      }
+    };
+    window.addEventListener(NEW_DATABASE_EVENT, create);
+    return () => window.removeEventListener(NEW_DATABASE_EVENT, create);
+  }, [editor, path]);
+
+
   return (
     <div className="pb-[40vh]">
-      {initial.frontmatter && <Properties frontmatter={initial.frontmatter} />}
-      <EditorContent editor={editor} />
-      {editor && <SelectionToolbar editor={editor} />}
-      {editor && <TableToolbar editor={editor} />}
+      {frontmatter && (
+        <Properties
+          frontmatter={frontmatter}
+          ctx={ctx}
+          onChange={(fm) => {
+            fmRef.current = fm;
+            setFrontmatter(fm);
+            onChangeRef.current(fm + bodyRef.current);
+          }}
+        />
+      )}
+      <NoteContext.Provider value={ctx}>
+        <EditorContent editor={editor} />
+        {editor && <SelectionToolbar editor={editor} />}
+        {editor && <TableToolbar editor={editor} />}
+      </NoteContext.Provider>
     </div>
   );
 }
 
-function Properties({ frontmatter }: { frontmatter: string }) {
-  const [open, setOpen] = useState(false);
-  const lines = frontmatterLines(frontmatter);
+/** Notion-style property list for the note's YAML frontmatter. Edits change only the touched key. */
+function Properties({ frontmatter, ctx, onChange }: { frontmatter: string; ctx: NoteCtx; onChange: (fm: string) => void }) {
+  const { props, error } = useMemo(() => readProps(frontmatter + "\n"), [frontmatter]);
+  const keys = Object.keys(props);
+  const [open, setOpen] = useState(keys.length <= 8);
+  const [editing, setEditing] = useState<{ key: string; el: HTMLElement } | null>(null);
+  const [adding, setAdding] = useState(false);
+  const titleToPath = useMemo(() => new Map(ctx.paths.map((p) => [noteTitle(p).toLowerCase(), p])), [ctx.paths]);
+
+  const set = (key: string, v: PropValue | undefined) => onChange(setProp(frontmatter, key, v));
+
+  if (error)
+    return (
+      <div className="mb-4 rounded-md border border-amber-500/30 px-3 py-2 font-mono text-[12px] text-neutral-500">
+        <div className="mb-1 font-sans text-amber-600">Properties (YAML couldn't be read, shown as-is)</div>
+        {frontmatterLines(frontmatter).map((l, i) => (
+          <div key={i} className="whitespace-pre-wrap">{l}</div>
+        ))}
+      </div>
+    );
+
   return (
-    <div className="mb-4 text-[13px] text-neutral-500">
-      <button onClick={() => setOpen((o) => !o)} className="flex items-center gap-1 rounded px-1 py-0.5 hover:bg-black/[.04] dark:hover:bg-white/[.06]">
+    <div className="mb-4 text-[14px]">
+      <button onClick={() => setOpen((o) => !o)} className="mb-1 flex items-center gap-1 rounded px-1 py-0.5 text-[13px] text-neutral-500 hover:bg-black/[.04] dark:hover:bg-white/[.06]">
         <ChevronRight size={14} className={`transition-transform ${open ? "rotate-90" : ""}`} />
-        Properties
+        Properties <span className="text-neutral-400">{keys.length}</span>
       </button>
       {open && (
-        <div className="mt-1 select-text rounded-md border border-black/[.06] px-3 py-2 font-mono text-[12px] dark:border-white/[.08]">
-          {lines.map((l, i) => (
-            <div key={i} className="whitespace-pre-wrap">{l}</div>
-          ))}
+        <div className="space-y-0.5">
+          {keys.map((k) => {
+            const type = inferType([props[k]]);
+            return (
+              <div key={k} className="group flex items-start gap-2">
+                <div className="flex w-40 shrink-0 items-center gap-1.5 truncate rounded px-1.5 py-1 text-[13px] text-neutral-500" title={k}>
+                  {k}
+                </div>
+                <div onClick={(e) => type !== "checkbox" && setEditing({ key: k, el: e.currentTarget })} className="relative min-h-[30px] min-w-0 flex-1 cursor-text rounded px-1.5 py-1 hover:bg-black/[.03] dark:hover:bg-white/[.04]">
+                  <div className="flex min-h-[22px] items-center">
+                    {isEmpty(props[k]) ? (
+                      <span className="text-neutral-400">Empty</span>
+                    ) : (
+                      <ValueView
+                        type={type}
+                        value={props[k]}
+                        wrap
+                        resolveTitle={(n) => titleToPath.get(n.trim().toLowerCase()) ?? null}
+                        openPath={ctx.open}
+                        openUrl={ctx.openUrl}
+                        onToggle={() => set(k, !(props[k] === true))}
+                      />
+                    )}
+                  </div>
+                  {editing?.key === k && (
+                    <CellEditor
+                      type={type}
+                      value={props[k]}
+                      anchor={editing.el}
+                      options={[]}
+                      onCancel={() => setEditing(null)}
+                      onCommit={(v) => {
+                        setEditing(null);
+                        set(k, v ?? "");
+                      }}
+                    />
+                  )}
+                </div>
+                <button
+                  onClick={() => set(k, undefined)}
+                  title="Remove property"
+                  className="mt-1 rounded p-1 text-neutral-400 opacity-0 hover:bg-black/[.05] group-hover:opacity-100 dark:hover:bg-white/[.07]"
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            );
+          })}
+          {adding ? (
+            <input
+              autoFocus
+              placeholder="Property name, then Enter"
+              onBlur={() => setAdding(false)}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                const name = (e.target as HTMLInputElement).value.trim();
+                if (e.key === "Enter" && name && !(name in props)) {
+                  set(name, "");
+                  setAdding(false);
+                }
+                if (e.key === "Escape") setAdding(false);
+              }}
+              className="ml-1.5 w-56 rounded bg-black/[.04] px-1.5 py-1 text-[13px] outline-none dark:bg-white/[.06]"
+            />
+          ) : (
+            <button onClick={() => setAdding(true)} className="flex items-center gap-1 rounded px-1.5 py-1 text-[13px] text-neutral-400 hover:bg-black/[.04] dark:hover:bg-white/[.06]">
+              <Plus size={13} /> Add a property
+            </button>
+          )}
         </div>
       )}
+      <div className="mt-2 h-px bg-black/[.06] dark:bg-white/[.08]" />
     </div>
   );
 }

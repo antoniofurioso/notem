@@ -23,6 +23,7 @@ export const api = {
   importAttachment: (notePath: string, src: string) => invoke<string>("import_attachment", { notePath, src }),
   saveAttachment: (notePath: string, name: string, bytes: Uint8Array) =>
     invoke<string>("save_attachment", { notePath, name, bytes: Array.from(bytes) }),
+  listRows: (dir: string) => invoke<{ path: string; frontmatter: string; image: string | null; modified: number }[]>("list_rows", { dir }),
   search: (query: string) => invoke<SearchHit[]>("search", { query }),
   importNotion: (zipPath: string, destDir: string) => invoke<ImportSummary>("import_notion", { zipPath, destDir }),
 };

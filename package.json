@@ -18,6 +18,7 @@
     "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-store": "^2",
     "@tauri-apps/plugin-updater": "^2.14.1",
+    "@tiptap/extension-code-block": "^3.35.1",
     "@tiptap/extension-image": "^3.35.1",
     "@tiptap/extension-list": "^3.35.1",
     "@tiptap/extension-table": "^3.35.1",
@@ -27,6 +28,7 @@
     "@tiptap/react": "^3.35.1",
     "@tiptap/starter-kit": "^3.35.1",
     "@tiptap/suggestion": "^3.35.1",
+    "js-yaml": "^4.3.3",
     "lucide-react": "^1.88.0",
     "react": "^19",
     "react-dom": "^19"
@@ -34,6 +36,7 @@
   "devDependencies": {
     "@tailwindcss/vite": "^4",
     "@tauri-apps/cli": "^2",
+    "@types/js-yaml": "^4.0.9",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@vitejs/plugin-react": "^5",

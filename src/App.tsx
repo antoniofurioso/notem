@@ -14,6 +14,7 @@ import { Jump, SearchPanel } from "./search/SearchPanel";
 import { Theme, applyTheme, loadTheme, saveTheme, store } from "./lib/settings";
 import { SaveStatus, VAULT_CHANGED_EVENT, flushAllNotes } from "./editor/useNote";
 import { resolveHref, resolveWikilink } from "./editor/obsidian";
+import { RELOCATED_EVENT } from "./editor/NoteContext";
 import { api, TreeNode, baseName, flattenNotes, noteTitle, parentDir } from "./lib/api";
 import * as L from "./workspace/layout";
 import { NotePane, LinkHandlers } from "./workspace/NotePane";
@@ -148,6 +149,17 @@ export default function App() {
     };
   }, []);
 
+  // A database view renamed a row note: keep open tabs pointing at it.
+  useEffect(() => {
+    const on = (e: Event) => {
+      const { from, to } = (e as CustomEvent<{ from: string; to: string }>).detail;
+      setLayout((l) => L.relocate(l, from, to));
+      refresh();
+    };
+    window.addEventListener(RELOCATED_EVENT, on);
+    return () => window.removeEventListener(RELOCATED_EVENT, on);
+  }, [refresh]);
+
   // File watcher → open notes (via a window event) + sidebar tree.
   useEffect(() => {
     let timer: number | undefined;
@@ -202,6 +214,10 @@ export default function App() {
         else if (t.kind === "note") open(t.path, newTab ? "tab" : "replace");
         else showError(`"${t.path.slice(root.length + 1)}" isn't a note in this folder.`);
       },
+      root,
+      paths: notes,
+      openPath: (p, newTab) => open(p, newTab ? "tab" : "replace"),
+      openUrl: (u) => void openUrl(u).catch(showError),
     }),
     [noteRefs, notes, root, open, refresh],
   );

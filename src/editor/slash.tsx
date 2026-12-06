@@ -10,6 +10,7 @@ import {
   ImageIcon,
   MessageSquareQuote,
   Table as TableIcon,
+  Database as DatabaseIcon,
   Heading2,
   Heading3,
   List,
@@ -21,6 +22,7 @@ import {
 } from "lucide-react";
 
 export const PICK_IMAGE_EVENT = "notem:pick-image";
+export const NEW_DATABASE_EVENT = "notem:new-database";
 
 export type SlashItem = {
   title: string;
@@ -66,13 +68,23 @@ export const SLASH_ITEMS: SlashItem[] = [
   { title: "Divider", hint: "Visual separator", icon: Minus, keywords: ["hr", "line", "---", "separator"], run: (e, r) => chain(e, r).setHorizontalRule().run() },
   { title: "Table", hint: "Simple table", icon: TableIcon, keywords: ["grid", "rows", "columns"], run: (e, r) => chain(e, r).insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() },
   {
+    title: "Database",
+    hint: "Table, gallery or board of notes",
+    icon: DatabaseIcon,
+    keywords: ["db", "gallery", "board", "kanban", "notion", "view"],
+    run: (e, r) => {
+      chain(e, r).run();
+      window.dispatchEvent(new CustomEvent(NEW_DATABASE_EVENT, { detail: e }));
+    },
+  },
+  {
     title: "Image",
     hint: "Upload from your Mac",
     icon: ImageIcon,
     keywords: ["picture", "photo", "img", "upload"],
     run: (e, r) => {
       chain(e, r).run();
-      window.dispatchEvent(new CustomEvent(PICK_IMAGE_EVENT));
+      window.dispatchEvent(new CustomEvent(PICK_IMAGE_EVENT, { detail: e }));
     },
   },
 ];

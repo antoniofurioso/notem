@@ -11,6 +11,10 @@ export type LinkHandlers = {
   linkExists: (target: string, from: string) => boolean;
   openLink: (target: string, from: string, newTab: boolean) => void;
   openHref: (href: string, from: string, newTab: boolean) => void;
+  root: string | null;
+  paths: string[];
+  openPath: (path: string, newTab: boolean) => void;
+  openUrl: (url: string) => void;
 };
 
 type Props = {
@@ -68,6 +72,7 @@ export function NotePane({ path, sourceMode, jump, links, onEditor, onStatus }: 
             openHref={(h, nt) => links.openHref(h, path, nt)}
             jumpTo={jump}
             onEditor={onEditor}
+            ctx={{ path, root: links.root, paths: links.paths, open: links.openPath, openUrl: links.openUrl }}
           />
         </div>
       )}

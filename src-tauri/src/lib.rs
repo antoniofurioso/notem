@@ -51,6 +51,14 @@ async fn list_tree(state: State<'_, AppState>) -> Result<Node> {
 }
 
 #[tauri::command]
+async fn list_rows(state: State<'_, AppState>, dir: String) -> Result<Vec<vault::Row>> {
+    let dir = state.check(&dir)?;
+    tauri::async_runtime::spawn_blocking(move || vault::list_rows(&dir))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 fn read_note(state: State<AppState>, path: String) -> Result<String> {
     vault::read_note(&state.check(&path)?)
 }
@@ -284,6 +292,7 @@ pub fn run() {
             open_folder,
             list_tree,
             read_note,
+            list_rows,
             write_note,
             create_note,
             create_folder,

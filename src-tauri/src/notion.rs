@@ -416,10 +416,47 @@ fn link_label(s: &str) -> String {
 }
 
 impl Table {
-    /// GFM table; links are relative to `from_dir`.
+    /// A live database view (```notem-database) when every row has its own page
+    /// in one folder — the rows' frontmatter holds all the data. Otherwise None.
+    fn database_block(&self, from_dir: &str) -> Option<String> {
+        let pages: Vec<&String> = self.rows.iter().map(|(_, p)| p.as_ref()).collect::<Option<_>>()?;
+        let dir = dir_of(pages.first()?);
+        if !pages.iter().all(|p| dir_of(p) == dir) {
+            return None;
+        }
+        let raw: Vec<Vec<String>> = self.rows.iter().map(|(r, _)| r.clone()).collect();
+        let checks = checkbox_cols(&self.header, &raw);
+        let mut types = Vec::new();
+        for (c, h) in self.header.iter().enumerate().skip(1) {
+            if checks[c] {
+                types.push(format!("{}: checkbox", serde_json::to_string(h).ok()?));
+            } else if raw.iter().any(|r| r.get(c).map(|v| parse_relations(v).is_some()).unwrap_or(false)) {
+                types.push(format!("{}: relation", serde_json::to_string(h).ok()?));
+            }
+        }
+        let mut out = String::from("```notem-database\n");
+        let source = relative(from_dir, dir);
+        if !source.is_empty() {
+            out.push_str(&format!("source: {}\n", serde_json::to_string(&source).ok()?));
+        }
+        out.push_str(&format!("title: {}\n", serde_json::to_string(&self.header[0]).ok()?));
+        out.push_str(&format!("columns: {}\n", serde_json::to_string(&self.header[1..]).ok()?));
+        if !types.is_empty() {
+            out.push_str(&format!("types: {{{}}}\n", types.join(", ")));
+        }
+        out.push_str("view: table\n```\n");
+        Some(out)
+    }
+
+    /// Database view if possible, else a GFM table; links are relative to `from_dir`.
     fn render(&self, from_dir: &str, lookup: &Lookup) -> String {
         if self.header.is_empty() {
             return String::new();
+        }
+        if !self.rows.is_empty() {
+            if let Some(block) = self.database_block(from_dir) {
+                return block;
+            }
         }
         let raw: Vec<Vec<String>> = self.rows.iter().map(|(r, _)| r.clone()).collect();
         let checks = checkbox_cols(&self.header, &raw);
@@ -902,6 +939,31 @@ mod tests {
         assert!(crm.contains("| Email | ☐ |  |"), "{crm}");
         let row = fs::read_to_string(dest.join("CRM/Call Bob.md")).unwrap();
         assert!(row.starts_with("---\nName: Call Bob\nDone: true\nOwner: Bob\n---\n"), "{row}");
+    }
+
+    #[test]
+    fn database_with_all_row_pages_becomes_a_view() {
+        let t = tempfile::tempdir().unwrap();
+        let csv = format!("Name,Status,Done,Owner\nA,Todo,Yes,Bob (People/Bob%20{E}.md)\nB,Done,No,\n");
+        let zip = make_zip(&[
+            (&format!("Tasks {A}.csv"), csv.as_bytes()),
+            (&format!("Tasks {A}/A {B}.md"), b"# A\n"),
+            (&format!("Tasks {A}/B {C}.md"), b"# B\n"),
+            (&format!("People/Bob {E}.md"), b"# Bob\n"),
+        ]);
+        let zp = t.path().join("e.zip");
+        fs::write(&zp, zip).unwrap();
+        let dest = t.path().join("v");
+        fs::create_dir_all(&dest).unwrap();
+        let s = import_notion(&zp, &dest, |_, _| {}).unwrap();
+        assert!(s.warnings.is_empty(), "{:?}", s.warnings);
+        let db = fs::read_to_string(dest.join("Tasks.md")).unwrap();
+        assert_eq!(
+            db,
+            "# Tasks\n\n```notem-database\nsource: \"Tasks\"\ntitle: \"Name\"\ncolumns: [\"Status\",\"Done\",\"Owner\"]\ntypes: {\"Done\": checkbox, \"Owner\": relation}\nview: table\n```\n"
+        );
+        let a = fs::read_to_string(dest.join("Tasks/A.md")).unwrap();
+        assert!(a.starts_with("---\nName: A\nStatus: Todo\nDone: true\nOwner: Bob\n---\n"), "{a}");
     }
 
     #[test]

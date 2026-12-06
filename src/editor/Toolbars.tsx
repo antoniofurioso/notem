@@ -16,7 +16,12 @@ import {
   Rows3,
   Columns3,
   Check,
+  Database,
 } from "lucide-react";
+import type { Node as PMNode } from "@tiptap/pm/model";
+import { useNoteCtx } from "./NoteContext";
+import { resolveHref } from "./obsidian";
+import { parentDir } from "../lib/api";
 import { NodeSelection } from "@tiptap/pm/state";
 
 const BAR =
@@ -167,9 +172,61 @@ export function SelectionToolbar({ editor }: { editor: Editor }) {
   );
 }
 
+/**
+ * If every row's first cell links to a note and those notes share one folder,
+ * the table is a database export: return the view config to replace it with.
+ */
+export function tableAsDatabase(table: PMNode, notePath: string, root: string, paths: string[]): string | null {
+  const rows: PMNode[] = [];
+  table.forEach((r) => void rows.push(r));
+  if (rows.length < 2) return null;
+  const header: string[] = [];
+  rows[0].forEach((c) => void header.push(c.textContent.trim()));
+  const dirs = new Set<string>();
+  for (const r of rows.slice(1)) {
+    let href: string | null = null;
+    r.firstChild?.descendants((n) => {
+      const m = n.marks.find((m) => m.type.name === "link");
+      if (m && !href) href = m.attrs.href as string;
+      return !href;
+    });
+    if (!href) return null;
+    const t = resolveHref(href, notePath, root, paths);
+    if (!t || t.kind !== "note") return null;
+    dirs.add(parentDir(t.path));
+  }
+  if (dirs.size !== 1 || header.some((h) => !h)) return null;
+  const dir = [...dirs][0];
+  const here = parentDir(notePath);
+  const source = dir === here ? "" : dir.startsWith(here + "/") ? dir.slice(here.length + 1) : null;
+  if (source === null) return null; // rows outside this note's folder tree: keep it simple
+  return [source && `source: ${JSON.stringify(source)}`, `title: ${JSON.stringify(header[0])}`, `columns: ${JSON.stringify(header.slice(1))}`, "view: table"]
+    .filter(Boolean)
+    .join("\n");
+}
+
 /** Row / column controls while the cursor is inside a table. */
 export function TableToolbar({ editor }: { editor: Editor }) {
+  const ctx = useNoteCtx();
   const run = (f: (c: ReturnType<Editor["chain"]>) => ReturnType<Editor["chain"]>) => f(editor.chain().focus()).run();
+  const tableAt = () => {
+    const { $from } = editor.state.selection;
+    for (let d = $from.depth; d > 0; d--) if ($from.node(d).type.name === "table") return { node: $from.node(d), pos: $from.before(d) };
+    return null;
+  };
+  const dbConfig = (() => {
+    const t = tableAt();
+    return t && ctx?.root ? tableAsDatabase(t.node, ctx.path, ctx.root, ctx.paths) : null;
+  })();
+  const toDatabase = () => {
+    const t = tableAt();
+    if (!t || !dbConfig) return;
+    editor
+      .chain()
+      .focus()
+      .insertContentAt({ from: t.pos, to: t.pos + t.node.nodeSize }, { type: "notemDatabase", attrs: { config: dbConfig } })
+      .run();
+  };
   return (
     <BubbleMenu
       editor={editor}
@@ -213,6 +270,14 @@ export function TableToolbar({ editor }: { editor: Editor }) {
         <Btn on={() => run((c) => c.deleteTable())} title="Delete table" danger>
           <Trash2 size={15} />
         </Btn>
+        {dbConfig && (
+          <>
+            <HSep />
+            <Btn on={toDatabase} title="Turn into database (table, gallery, board views of the linked notes)">
+              <Database size={15} className="text-blue-500" />
+            </Btn>
+          </>
+        )}
       </div>
     </BubbleMenu>
   );

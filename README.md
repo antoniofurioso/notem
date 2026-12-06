@@ -16,6 +16,7 @@
 ## Why Notem
 
 - **Writes like Notion.** Type `/` for headings, lists, to-dos, quotes, code, dividers, tables and images. Select text for a bold / italic / strike / code / link toolbar. Paste or drop images; they're copied into an `attachments/` folder next to the note. Markdown shortcuts (`# `, `- `, `[] `, `> `, ```` ``` ````, `---`) work as you type.
+- **Databases, like Notion.** Type `/database` (or import from Notion) for a table, gallery or board of the notes in a folder. Columns are each note's properties (select, multi-select, date, checkbox, number, URL, relation): edit cells in place, resize columns, wrap rows, sort, search, hide or delete a property, drag cards between board columns. It's all plain frontmatter in the notes; the view settings sit in a small code block.
 - **Obsidian-friendly.** `[[wikilinks]]` are clickable (typing `[[` suggests notes), `> [!note]` callouts render as callouts, YAML frontmatter is kept byte-for-byte in a collapsible Properties block.
 - **Workspaces.** Keep several folders (like Obsidian vaults) and switch between them from the sidebar header or ⌘⌥O. Each remembers its own tabs.
 - **Tabs, split view and outline.** Open notes in tabs (⌘-click or ⌘T), view two side by side (⌘⌥\\), and show a clickable table of contents on the right (⌘⇧O). Your tabs come back when you reopen the folder.

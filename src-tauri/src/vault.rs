@@ -266,6 +266,97 @@ pub fn save_attachment(note: &Path, name: &str, bytes: &[u8]) -> Result<String> 
     Err("too many attachments with this name".into())
 }
 
+/// One note in a database folder: its frontmatter (raw YAML text) and first image.
+#[derive(Debug, Serialize, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Row {
+    pub path: String,
+    pub frontmatter: String,
+    /// absolute path or http(s) URL of the first image in the note, for gallery cards
+    pub image: Option<String>,
+    pub modified: u64,
+}
+
+fn frontmatter_of(text: &str) -> &str {
+    let t = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let Some(rest) = t.strip_prefix("---") else { return "" };
+    let Some(rest) = rest.strip_prefix('\n').or_else(|| rest.strip_prefix("\r\n")) else { return "" };
+    let mut off = 0;
+    for line in rest.split_inclusive('\n') {
+        if line.trim_end() == "---" {
+            return &rest[..off];
+        }
+        off += line.len();
+    }
+    ""
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Some(v) = std::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// First `![..](target)` or `![[target]]` in the note, resolved to a file (or kept as a URL).
+fn first_image(text: &str, note_dir: &Path) -> Option<String> {
+    let md = text.find("![").map(|i| (i, &text[i..]));
+    let (_, tail) = md?;
+    let target = if let Some(rest) = tail.strip_prefix("![[") {
+        rest.split(|c| c == ']' || c == '|').next()?.to_string()
+    } else {
+        let close = tail.find("](")?;
+        let rest = &tail[close + 2..];
+        let end = rest.find(|c| c == ')' || c == ' ' || c == '\n')?;
+        rest[..end].trim_matches(|c| c == '<' || c == '>').to_string()
+    };
+    if target.starts_with("http://") || target.starts_with("https://") {
+        return Some(target);
+    }
+    let decoded = percent_decode(&target);
+    let candidates = [note_dir.join(&decoded), note_dir.join("attachments").join(&decoded)];
+    candidates.into_iter().find(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned())
+}
+
+/// The notes directly inside `dir` (a database's rows).
+pub fn list_rows(dir: &Path) -> Result<Vec<Row>> {
+    let mut rows = Vec::new();
+    for entry in fs::read_dir(dir).map_err(err)?.flatten() {
+        let p = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || !p.is_file() || !is_md(&p) {
+            continue;
+        }
+        let Ok(text) = fs::read_to_string(&p) else { continue };
+        let modified = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        rows.push(Row {
+            frontmatter: frontmatter_of(&text).to_string(),
+            image: first_image(&text, dir),
+            path: p.to_string_lossy().into_owned(),
+            modified,
+        });
+    }
+    rows.sort_by(|a, b| a.path.to_lowercase().cmp(&b.path.to_lowercase()));
+    Ok(rows)
+}
+
 /// Move to the system Trash (never a hard delete).
 pub fn trash(p: &Path) -> Result<()> {
     #[allow(unused_mut)]
@@ -344,6 +435,25 @@ mod tests {
         assert_eq!(save_attachment(&note, "My Pic (1).PNG", b"y").unwrap(), "attachments/My-Pic-1-2.png");
         assert_eq!(save_attachment(&note, "../../evil.png", b"z").unwrap(), "attachments/evil.png");
         assert!(root.join("b/sub/attachments/evil.png").exists());
+    }
+
+    #[test]
+    fn database_rows() {
+        let (_t, root) = setup();
+        let db = root.join("db");
+        fs::create_dir_all(db.join("attachments")).unwrap();
+        fs::create_dir_all(db.join("sub")).unwrap();
+        fs::write(db.join("attachments/pic one.png"), "x").unwrap();
+        fs::write(db.join("A.md"), "---\nStatus: Done\ntags:\n  - x\n---\n# A\n\n![](attachments/pic%20one.png)\n").unwrap();
+        fs::write(db.join("B.md"), "# B no frontmatter ![x](https://e.com/i.png)").unwrap();
+        fs::write(db.join("sub/C.md"), "---\na: 1\n---\n").unwrap();
+        fs::write(db.join("note.txt"), "x").unwrap();
+        let rows = list_rows(&db).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].frontmatter, "Status: Done\ntags:\n  - x\n");
+        assert!(rows[0].image.as_deref().unwrap().ends_with("attachments/pic one.png"));
+        assert_eq!(rows[1].frontmatter, "");
+        assert_eq!(rows[1].image.as_deref(), Some("https://e.com/i.png"));
     }
 
     #[test]

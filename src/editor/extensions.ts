@@ -7,6 +7,7 @@ import { TableKit } from "@tiptap/extension-table";
 import Image from "@tiptap/extension-image";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { installMinimalEscaping } from "./escape";
+import { CodeBlockWithDatabase, DatabaseNode } from "./DatabaseBlock";
 
 installMinimalEscaping();
 
@@ -59,8 +60,11 @@ export function baseExtensions(baseDir = ""): AnyExtension[] {
     StarterKit.configure({
       heading: { levels: [1, 2, 3, 4, 5, 6] },
       underline: false, // no Markdown equivalent
+      codeBlock: false, // replaced below (also turns ```notem-database into database views)
       link: { openOnClick: false, autolink: true },
     }),
+    CodeBlockWithDatabase,
+    DatabaseNode,
     TaskList,
     TaskItem.configure({ nested: true }),
     TableKit.configure({ table: { resizable: false, cellMinWidth: 110 } }),
