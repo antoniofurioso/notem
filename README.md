@@ -100,7 +100,7 @@ npm install
 npm run tauri dev
 ```
 
-Release build: `npm run tauri build`. Tests: `npm test` (Markdown round-trip) and `cd src-tauri && cargo test`.
+Local app build: `npm run app` (puts `Notem.app` in `src-tauri/target/release/bundle/macos/`, no signing key needed). Tests: `npm test` (Markdown round-trip) and `cd src-tauri && cargo test`.
 
 ### Releasing
 
