@@ -88,18 +88,6 @@ Right-click in the sidebar to create notes and folders, rename, or move to Trash
 2. In Notem: **File → Import Notion export…**, pick the `.zip`, then the folder to import into.
 3. Notem never overwrites anything: if a name already exists it imports into a new `Notion import <date>/` folder. Links it couldn't resolve are listed under **View warnings**.
 
-## Roadmap
-
-- [x] Open a folder, sidebar tree, autosaving editor
-- [x] Notion-style WYSIWYG editor (files untouched unless you edit)
-- [x] `/` slash menu, selection toolbar with links, GFM tables, images, callouts
-- [x] `[[wikilinks]]` and frontmatter properties
-- [x] Quick open (⌘P) and full-text search (⌘⇧F)
-- [x] Live file watching with conflict handling
-- [x] Notion export importer
-- [x] Homebrew cask, auto-updates
-- [ ] Later: signed & notarized builds (Apple Developer ID)
-
 ## Build from source
 
 Needs [Rust](https://rustup.rs), Node 20+ and the Xcode Command Line Tools.
