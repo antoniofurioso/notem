@@ -1,13 +1,19 @@
+mod notion;
+mod search;
 mod vault;
 
 use std::path::{Path, PathBuf};
+use notify_debouncer_mini::{new_debouncer, notify::RecursiveMode, DebounceEventResult, Debouncer};
 use std::sync::Mutex;
-use tauri::{Manager, State};
+use std::time::Duration;
+use tauri::menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::{Emitter, Manager, State};
 use vault::{ensure_inside, Node, Result};
 
 #[derive(Default)]
 struct AppState {
     root: Mutex<Option<PathBuf>>,
+    watcher: Mutex<Option<Debouncer<notify_debouncer_mini::notify::RecommendedWatcher>>>,
 }
 
 impl AppState {
@@ -32,6 +38,7 @@ fn open_folder(app: tauri::AppHandle, state: State<AppState>, path: String) -> R
     // Let the webview show images from this folder (asset scope starts empty).
     app.asset_protocol_scope().allow_directory(&root, true).map_err(|e| e.to_string())?;
     *state.root.lock().unwrap() = Some(root.clone());
+    *state.watcher.lock().unwrap() = start_watcher(app, &root).ok();
     Ok(s(root))
 }
 
@@ -92,6 +99,145 @@ fn trash(state: State<AppState>, path: String) -> Result<()> {
 
 const IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp", "heic", "tiff"];
 
+/// Watch the folder; emit `vault-changed` with the changed paths (debounced).
+fn start_watcher(app: tauri::AppHandle, root: &Path) -> std::result::Result<Debouncer<notify_debouncer_mini::notify::RecommendedWatcher>, String> {
+    let root_owned = root.to_path_buf();
+    let mut deb = new_debouncer(Duration::from_millis(250), move |res: DebounceEventResult| {
+        let Ok(batch) = res else { return };
+        let events = match batch {
+            notify_debouncer_mini::DebouncedEventBatch::Events(ev) => ev,
+            // events were missed: tell the UI everything may have changed
+            _ => {
+                let _ = app.emit("vault-changed", vec![s(root_owned.clone())]);
+                return;
+            }
+        };
+        let mut paths: Vec<String> = events
+            .into_iter()
+            .map(|e| e.path)
+            .filter(|p| {
+                let rel = p.strip_prefix(&root_owned).unwrap_or(p);
+                // ignore hidden files/dirs (incl. our own `.x.md.notem-tmp`) and skipped dirs
+                !rel.components().any(|c| {
+                    let s = c.as_os_str().to_string_lossy();
+                    s.starts_with('.') || vault::SKIP_DIRS.contains(&s.as_ref())
+                })
+            })
+            .map(s)
+            .collect();
+        paths.sort();
+        paths.dedup();
+        if !paths.is_empty() {
+            let _ = app.emit("vault-changed", paths);
+        }
+    })
+    .map_err(|e| e.to_string())?;
+    deb.watcher().watch(root, RecursiveMode::Recursive).map_err(|e| e.to_string())?;
+    Ok(deb)
+}
+
+#[tauri::command]
+async fn search(state: State<'_, AppState>, query: String) -> Result<Vec<search::Hit>> {
+    let root = state.root()?;
+    tauri::async_runtime::spawn_blocking(move || search::search(&root, &query))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[derive(Clone, serde::Serialize)]
+struct Progress {
+    done: usize,
+    total: usize,
+}
+
+/// Import a Notion export zip into `dest_dir` (inside the open folder).
+#[tauri::command]
+async fn import_notion(app: tauri::AppHandle, state: State<'_, AppState>, zip_path: String, dest_dir: String) -> Result<notion::ImportSummary> {
+    let dest = state.check(&dest_dir)?;
+    let zip = PathBuf::from(zip_path);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut last = std::time::Instant::now();
+        notion::import_notion(&zip, &dest, |done, total| {
+            if done == total || last.elapsed() > Duration::from_millis(50) {
+                last = std::time::Instant::now();
+                let _ = app.emit("import-progress", Progress { done, total });
+            }
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn build_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let item = |id: &str, label: &str, accel: Option<&str>| MenuItem::with_id(app, id, label, true, accel);
+    let app_menu = Submenu::with_items(
+        app,
+        "Notem",
+        true,
+        &[
+            &PredefinedMenuItem::about(app, Some("About Notem"), Some(AboutMetadata::default()))?,
+            &PredefinedMenuItem::separator(app)?,
+            &item("settings", "Settings…", Some("CmdOrCtrl+Comma"))?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::services(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::hide(app, None)?,
+            &PredefinedMenuItem::hide_others(app, None)?,
+            &PredefinedMenuItem::show_all(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::quit(app, None)?,
+        ],
+    )?;
+    let file = Submenu::with_items(
+        app,
+        "File",
+        true,
+        &[
+            &item("new-note", "New Note", Some("CmdOrCtrl+N"))?,
+            &item("open-folder", "Open Folder…", Some("CmdOrCtrl+O"))?,
+            &PredefinedMenuItem::separator(app)?,
+            &item("quick-open", "Quick Open…", Some("CmdOrCtrl+P"))?,
+            &item("search", "Search in Folder…", Some("CmdOrCtrl+Shift+F"))?,
+            &PredefinedMenuItem::separator(app)?,
+            &item("import-notion", "Import Notion export…", None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::close_window(app, None)?,
+        ],
+    )?;
+    let edit = Submenu::with_items(
+        app,
+        "Edit",
+        true,
+        &[
+            &PredefinedMenuItem::undo(app, None)?,
+            &PredefinedMenuItem::redo(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::cut(app, None)?,
+            &PredefinedMenuItem::copy(app, None)?,
+            &PredefinedMenuItem::paste(app, None)?,
+            &PredefinedMenuItem::select_all(app, None)?,
+        ],
+    )?;
+    let view = Submenu::with_items(
+        app,
+        "View",
+        true,
+        &[
+            &item("toggle-sidebar", "Toggle Sidebar", Some("CmdOrCtrl+Backslash"))?,
+            &item("source-mode", "Markdown Source", Some("CmdOrCtrl+Shift+M"))?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::fullscreen(app, None)?,
+        ],
+    )?;
+    let window = Submenu::with_items(
+        app,
+        "Window",
+        true,
+        &[&PredefinedMenuItem::minimize(app, None)?, &PredefinedMenuItem::maximize(app, None)?],
+    )?;
+    Menu::with_items(app, &[&app_menu, &file, &edit, &view, &window])
+}
+
 /// Copy a file the user picked (anywhere on disk) into the note's attachments folder.
 #[tauri::command]
 async fn import_attachment(state: State<'_, AppState>, note_path: String, src: String) -> Result<String> {
@@ -119,6 +265,10 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_store::Builder::default().build())
         .manage(AppState::default())
+        .menu(build_menu)
+        .on_menu_event(|app, event| {
+            let _ = app.emit("menu", event.id().0.clone());
+        })
         .invoke_handler(tauri::generate_handler![
             open_folder,
             list_tree,
@@ -130,7 +280,9 @@ pub fn run() {
             move_path,
             trash,
             import_attachment,
-            save_attachment
+            save_attachment,
+            search,
+            import_notion
         ])
         .run(tauri::generate_context!())
         .expect("error while running Notem");

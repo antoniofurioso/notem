@@ -16,6 +16,10 @@
 ## Why Notem
 
 - **Writes like Notion.** Type `/` for headings, lists, to-dos, quotes, code, dividers, tables and images. Select text for a bold / italic / strike / code / link toolbar. Paste or drop images; they're copied into an `attachments/` folder next to the note. Markdown shortcuts (`# `, `- `, `[] `, `> `, ```` ``` ````, `---`) work as you type.
+- **Obsidian-friendly.** `[[wikilinks]]` are clickable (typing `[[` suggests notes), `> [!note]` callouts render as callouts, YAML frontmatter is kept byte-for-byte in a collapsible Properties block.
+- **Fast search.** ⌘P fuzzy-finds notes by title; ⌘⇧F searches every note's text in Rust (~50 ms over 5,000 notes) and jumps to the match.
+- **Imports Notion.** File → Import Notion export… turns a Notion "Markdown & CSV" zip into clean Markdown: IDs stripped from names, links and images fixed, databases become tables, row pages get frontmatter.
+- **Live.** Changes made by other apps (Obsidian, git, sync) show up instantly; if you were mid-edit, Notem asks instead of overwriting.
 - **Files are the truth.** Every note is a plain Markdown file on disk. Delete Notem and your notes still open in any editor.
 - **Works with your Obsidian vault.** Open an existing vault as-is.
 - **Light and fast.** ~5 MB app, native window, built with Tauri.
@@ -44,26 +48,34 @@ Requires macOS 11 or later (Apple Silicon and Intel).
 | Shortcut | Action |
 | --- | --- |
 | ⌘N | New note |
+| ⌘P | Quick open |
+| ⌘⇧F | Search in all notes |
 | ⌘O | Open folder |
 | ⌘\ | Toggle sidebar |
 | ⌘⇧M | Toggle Markdown source |
 | ⌘, | Settings (light / dark / system theme) |
 | / | Block menu |
+| [[ | Link to a note |
 | ⌘S | Save now (it autosaves anyway) |
 
 Right-click in the sidebar to create notes and folders, rename, or move to Trash. Drag notes and folders to move them.
+
+## Import from Notion
+
+1. In Notion: **Settings → Export all workspace content** (or a page's **⋯ → Export**), format **Markdown & CSV**, include subpages.
+2. In Notem: **File → Import Notion export…**, pick the `.zip`, then the folder to import into.
+3. Notem never overwrites anything: if a name already exists it imports into a new `Notion import <date>/` folder. Links it couldn't resolve are listed under **View warnings**.
 
 ## Roadmap
 
 - [x] Open a folder, sidebar tree, autosaving editor
 - [x] Notion-style WYSIWYG editor (files untouched unless you edit)
-- [x] `/` slash menu, light / dark theme
-- [x] Selection toolbar with links, GFM tables, images
-- [ ] Callouts
-- [ ] `[[wikilinks]]` and frontmatter properties
-- [ ] Quick open (⌘P) and full-text search (⌘⇧F)
-- [ ] Live file watching
-- [ ] Notion export importer
+- [x] `/` slash menu, selection toolbar with links, GFM tables, images, callouts
+- [x] `[[wikilinks]]` and frontmatter properties
+- [x] Quick open (⌘P) and full-text search (⌘⇧F)
+- [x] Live file watching with conflict handling
+- [x] Notion export importer
+- [ ] Later: signed & notarized builds, Homebrew cask, auto-updates
 
 ## Build from source
 

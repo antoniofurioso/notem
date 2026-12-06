@@ -3,12 +3,24 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { open as openDialog, message } from "@tauri-apps/plugin-dialog";
 import { ChevronRight } from "lucide-react";
 import { editorExtensions } from "./extensions";
-import { PICK_IMAGE_EVENT, SlashCommand } from "./slash";
+import { NoteRef, PICK_IMAGE_EVENT, SlashCommand, WikiSuggest } from "./slash";
+import { ObsidianSyntax } from "./obsidian";
+import type { Jump } from "../search/SearchPanel";
 import { SelectionToolbar, TableToolbar } from "./Toolbars";
 import { api, parentDir } from "../lib/api";
 import { finalizeBody, frontmatterLines, splitFrontmatter } from "./markdown";
 
-type Props = { path: string; value: string; onChange: (raw: string) => void };
+type Props = {
+  path: string;
+  value: string;
+  onChange: (raw: string) => void;
+  /** All notes, for [[ suggestions. */
+  notes: NoteRef[];
+  linkExists: (target: string) => boolean;
+  openLink: (target: string) => void;
+  /** Search hit to select and scroll to after opening. */
+  jumpTo?: Jump | null;
+};
 
 const IMAGE_EXTS = ["png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp", "heic", "tiff"];
 
@@ -35,16 +47,26 @@ const imageFiles = (list: FileList | null | undefined) => Array.from(list ?? [])
  * editor (and undo history). The file is only rewritten after a real edit,
  * so opening a note never changes it on disk.
  */
-export function NoteEditor({ path, value, onChange }: Props) {
+export function NoteEditor({ path, value, onChange, notes, linkExists, openLink, jumpTo }: Props) {
+  const live = useRef({ notes, linkExists, openLink });
+  live.current = { notes, linkExists, openLink };
   const initial = useMemo(() => splitFrontmatter(value), []); // eslint-disable-line react-hooks/exhaustive-deps
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
 
   const editor = useEditor({
-    extensions: [...editorExtensions(parentDir(path)), SlashCommand],
+    extensions: [
+      ...editorExtensions(parentDir(path)),
+      SlashCommand,
+      WikiSuggest.configure({ getNotes: () => live.current.notes }),
+      ObsidianSyntax.configure({
+        exists: (t) => live.current.linkExists(t),
+        open: (t) => live.current.openLink(t),
+      }),
+    ],
     content: initial.body,
     contentType: "markdown",
-    autofocus: "start",
+    autofocus: jumpTo ? false : "start",
     editorProps: {
       attributes: { class: "notem-prose", spellcheck: "true" },
       handlePaste: (view, event) => {
@@ -73,6 +95,33 @@ export function NoteEditor({ path, value, onChange }: Props) {
 
   const editorRef = useRef<Editor | null>(null);
   editorRef.current = editor;
+
+  // Redraw link decorations when the note list changes (missing ↔ existing).
+  useEffect(() => {
+    if (editor && !editor.isDestroyed) editor.view.dispatch(editor.state.tr.setMeta("notem:relink", true));
+  }, [editor, notes]);
+
+  // Jump to a search hit: the n-th text block that contains the query.
+  useEffect(() => {
+    if (!editor || !jumpTo) return;
+    const needle = jumpTo.query.toLowerCase();
+    const found: number[] = [];
+    editor.state.doc.descendants((node, pos) => {
+      if (node.isTextblock) {
+        const i = node.textContent.toLowerCase().indexOf(needle);
+        if (i >= 0) found.push(pos + 1 + i);
+        return false;
+      }
+      return true;
+    });
+    if (!found.length) return;
+    const from = found[Math.min(jumpTo.occurrence, found.length - 1)];
+    // after mount/focus settle; textContent offsets ignore inline atoms (fine for text blocks)
+    const id = requestAnimationFrame(() =>
+      editor.chain().focus().setTextSelection({ from, to: from + needle.length }).scrollIntoView().run(),
+    );
+    return () => cancelAnimationFrame(id);
+  }, [editor, jumpTo]);
 
   // "/" → Image: pick files and copy them into attachments/.
   useEffect(() => {

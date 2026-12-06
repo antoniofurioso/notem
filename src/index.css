@@ -223,3 +223,41 @@ html.light {
   border-radius: 4px;
 }
 .notem-prose img.ProseMirror-selectednode { outline: 2px solid #2383e2; outline-offset: 2px; }
+
+/* Wikilinks */
+.notem-prose .wikilink {
+  color: #2383e2;
+  cursor: pointer;
+  text-decoration: none;
+  border-radius: 3px;
+}
+.notem-prose .wikilink:hover { text-decoration: underline; text-underline-offset: 2px; }
+.notem-prose .wikilink-missing { color: rgb(55 53 47 / 0.55); text-decoration: underline dashed; text-underline-offset: 2px; }
+.dark .notem-prose .wikilink { color: #529cca; }
+.dark .notem-prose .wikilink-missing { color: rgb(255 255 255 / 0.45); }
+.notem-prose .md-hidden { display: none; }
+.notem-prose .md-syntax { color: rgb(55 53 47 / 0.4); }
+.dark .notem-prose .md-syntax { color: rgb(255 255 255 / 0.35); }
+
+/* Callouts: > [!type] */
+.notem-prose blockquote.callout {
+  --c: 35 131 226;
+  border-left: none;
+  border-radius: 6px;
+  padding: 12px 16px 12px 16px;
+  background: rgb(var(--c) / 0.08);
+  margin: 8px 0;
+}
+.notem-prose blockquote.callout .callout-title { font-weight: 600; color: rgb(var(--c)); }
+.notem-prose blockquote.callout .callout-marker {
+  font-size: 0.72em;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: rgb(var(--c) / 0.75);
+  margin-right: 0.25em;
+}
+.notem-prose .callout-tip, .notem-prose .callout-success, .notem-prose .callout-check, .notem-prose .callout-done { --c: 15 123 108 !important; }
+.notem-prose .callout-warning, .notem-prose .callout-caution, .notem-prose .callout-attention, .notem-prose .callout-question, .notem-prose .callout-help, .notem-prose .callout-faq { --c: 203 145 47 !important; }
+.notem-prose .callout-danger, .notem-prose .callout-error, .notem-prose .callout-bug, .notem-prose .callout-failure, .notem-prose .callout-fail { --c: 212 76 71 !important; }
+.notem-prose .callout-example, .notem-prose .callout-quote, .notem-prose .callout-cite, .notem-prose .callout-abstract, .notem-prose .callout-summary, .notem-prose .callout-tldr { --c: 144 101 176 !important; }

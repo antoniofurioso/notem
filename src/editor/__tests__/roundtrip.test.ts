@@ -45,6 +45,9 @@ describe("markdown round-trip (canonical style is stable)", () => {
     "- [ ] todo\n- [x] done\n",
     "> A quote\n\n---\n\n```js\nconst x = 1;\n```\n",
     "![](attachments/pic.png)\n",
+    "See [[My Note]] and [[Folder/Other|alias]], snake_case, a < b & c, [x] and 5 * 3.\n",
+    "> [!note]\n> Body text\n",
+    "> [!warning] Title\n>\n> Body\n",
     "| Name  | Qty |\n| ----- | --- |\n| Apple | 3   |\n| Pear  | 10  |\n",
   ];
   for (const raw of canonical) {
@@ -90,5 +93,48 @@ describe("table insert", () => {
     const md = finalizeBody(ed.getMarkdown(), "");
     expect(md).toMatch(/^\|.*\|\n\| *-+ *\| *-+ *\|\n\|.*\|\n$/);
     ed.destroy();
+  });
+});
+
+import { minimalEscape } from "../escape";
+import { resolveWikilink } from "../obsidian";
+import { fuzzyScore } from "../../lib/fuzzy";
+
+describe("minimalEscape", () => {
+  it("leaves Obsidian syntax and intraword underscores alone", () => {
+    expect(minimalEscape("[[Note]] [!tip] snake_case a < b")).toBe("[[Note]] [!tip] snake_case a < b");
+  });
+  it("escapes what would change meaning", () => {
+    expect(minimalEscape("_x_ *y* `z` ~~s~~ [a](b) <div> &amp;")).toBe("\\_x\\_ \\*y\\* \\`z\\` \\~\\~s\\~\\~ [a\\](b) &lt;div> &amp;amp;");
+  });
+  it("typed specials survive a save/load cycle", () => {
+    const ed = mk("");
+    const text = "* not a bullet _x_ *y* `z` [a](b) <div> &amp; C:\\path\\* 5 * 3";
+    ed.commands.setContent({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text }] }] });
+    const again = mk(ed.getMarkdown());
+    expect(again.getText()).toBe(text);
+    ed.destroy();
+    again.destroy();
+  });
+});
+
+describe("resolveWikilink", () => {
+  const root = "/v";
+  const notes = ["/v/A.md", "/v/sub/A.md", "/v/sub/B.md", "/v/deep/x/Long name.md"];
+  it("prefers exact path, then same folder, then shortest", () => {
+    expect(resolveWikilink("sub/A", notes, "/v/A.md", root)).toBe("/v/sub/A.md");
+    expect(resolveWikilink("A", notes, "/v/sub/B.md", root)).toBe("/v/sub/A.md");
+    expect(resolveWikilink("A", notes, "/v/deep/x/Long name.md", root)).toBe("/v/A.md");
+    expect(resolveWikilink("long NAME", notes, "/v/A.md", root)).toBe("/v/deep/x/Long name.md");
+    expect(resolveWikilink("B.md", notes, "/v/A.md", root)).toBe("/v/sub/B.md");
+    expect(resolveWikilink("Nope", notes, "/v/A.md", root)).toBeNull();
+  });
+});
+
+describe("fuzzyScore", () => {
+  it("ranks prefix/substring above scattered matches", () => {
+    expect(fuzzyScore("meet", "Meeting notes")).toBeGreaterThan(fuzzyScore("meet", "My extra entry text"));
+    expect(fuzzyScore("mtn", "Meeting notes")).toBeGreaterThan(-1);
+    expect(fuzzyScore("zz", "Meeting")).toBe(-1);
   });
 });

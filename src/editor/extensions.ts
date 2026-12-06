@@ -6,6 +6,9 @@ import { Extension, mergeAttributes, type AnyExtension } from "@tiptap/core";
 import { TableKit } from "@tiptap/extension-table";
 import Image from "@tiptap/extension-image";
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { installMinimalEscaping } from "./escape";
+
+installMinimalEscaping();
 
 /** Turn a Markdown image target (relative to the note) into a URL the webview can load. */
 export function resolveImageSrc(src: string, baseDir: string): string {
