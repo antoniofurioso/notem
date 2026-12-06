@@ -18,7 +18,7 @@
 - **Writes like Notion.** Type `/` for headings, lists, to-dos, quotes, code, dividers, tables and images. Select text for a bold / italic / strike / code / link toolbar. Paste or drop images; they're copied into an `attachments/` folder next to the note. Markdown shortcuts (`# `, `- `, `[] `, `> `, ```` ``` ````, `---`) work as you type.
 - **Obsidian-friendly.** `[[wikilinks]]` are clickable (typing `[[` suggests notes), `> [!note]` callouts render as callouts, YAML frontmatter is kept byte-for-byte in a collapsible Properties block.
 - **Fast search.** ⌘P fuzzy-finds notes by title; ⌘⇧F searches every note's text in Rust (~50 ms over 5,000 notes) and jumps to the match.
-- **Imports Notion.** File → Import Notion export… turns a Notion "Markdown & CSV" zip into clean Markdown: IDs stripped from names, links and images fixed, databases become tables, row pages get frontmatter.
+- **Imports Notion.** File → Import Notion export… turns a Notion "Markdown & CSV" zip into clean Markdown: IDs stripped from names, links and images fixed, databases become tables (shown right inside the page that contained them), row pages get frontmatter. Links between pages work: click to open, web links open in your browser.
 - **Live.** Changes made by other apps (Obsidian, git, sync) show up instantly; if you were mid-edit, Notem asks instead of overwriting.
 - **Files are the truth.** Every note is a plain Markdown file on disk. Delete Notem and your notes still open in any editor.
 - **Works with your Obsidian vault.** Open an existing vault as-is.

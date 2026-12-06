@@ -303,6 +303,62 @@ fn frontmatter(header: &[String], row: &[String]) -> String {
     s
 }
 
+/// A database: header, rows and (if found) each row's page, as new paths.
+pub struct Table {
+    title: String,
+    header: Vec<String>,
+    rows: Vec<(Vec<String>, Option<String>)>,
+}
+
+impl Table {
+    /// GFM table; row-page links are relative to `from_dir`.
+    fn render(&self, from_dir: &str) -> String {
+        if self.header.is_empty() {
+            return String::new();
+        }
+        let mut t = format!("| {} |\n", self.header.iter().map(|h| cell(h)).collect::<Vec<_>>().join(" | "));
+        t.push_str(&format!("|{}\n", " --- |".repeat(self.header.len())));
+        for (r, page) in &self.rows {
+            let mut cells: Vec<String> = r.iter().map(|c| cell(c)).collect();
+            if let Some(p) = page {
+                let label = cells[0].replace('[', "\\[").replace(']', "\\]");
+                cells[0] = format!("[{label}]({})", encode_link(&relative(from_dir, p)));
+            }
+            t.push_str(&format!("| {} |\n", cells.join(" | ")));
+        }
+        t
+    }
+}
+
+/// Where a page has a line that is only a link to a database (Notion's inline
+/// database), show the table right there, under a bold link to the full database note.
+fn embed_tables(md: &str, new_path: &str, by_new_md: &HashMap<String, &Table>) -> String {
+    let mut out = Vec::new();
+    let mut fence = false;
+    for line in md.split('\n') {
+        let t = line.trim();
+        if t.starts_with("```") {
+            fence = !fence;
+        }
+        let parsed = (!fence && t.starts_with('[') && t.ends_with(')'))
+            .then(|| t.find("](").map(|i| (&t[1..i], &t[i + 2..t.len() - 1])))
+            .flatten();
+        let table = parsed.and_then(|(_, target)| {
+            let joined = normalize(dir_of(new_path).split('/').chain(percent_decode(target).split('/')).map(str::to_string))?;
+            by_new_md.get(&joined).filter(|tb| !tb.header.is_empty())
+        });
+        match (parsed, table) {
+            (Some((text, target)), Some(tb)) => {
+                out.push(format!("**[{text}]({target})**"));
+                out.push(String::new());
+                out.push(tb.render(dir_of(new_path)).trim_end().to_string());
+            }
+            _ => out.push(line.to_string()),
+        }
+    }
+    out.join("\n")
+}
+
 // ---------- dates (no chrono) ----------
 
 fn today() -> String {
@@ -460,19 +516,18 @@ pub fn import_notion(zip_path: &Path, dest_dir: &Path, mut progress: impl FnMut(
     // Database rows: old row-page path → frontmatter, plus the GFM table for each CSV.
     let mut summary = ImportSummary { dest: base.to_string_lossy().into_owned(), ..Default::default() };
     let mut row_frontmatter: HashMap<String, String> = HashMap::new();
-    let mut tables: HashMap<String, String> = HashMap::new();
+    let mut tables: HashMap<String, Table> = HashMap::new();
     let by_old: BTreeMap<&str, &[u8]> = entries.iter().map(|(n, d)| (n.as_str(), d.as_slice())).collect();
     for csv_old in &csv_targets {
         let text = String::from_utf8_lossy(by_old[csv_old.as_str()]).into_owned();
         let rows = parse_csv(&text);
-        let new_md = &map[csv_old];
-        let Some(header) = rows.first() else {
-            tables.insert(csv_old.clone(), String::new());
+        let (db_name, _) = strip_id(csv_old.rsplit('/').next().unwrap(), true);
+        let title = db_name.trim_end_matches(".csv").trim_end_matches(".CSV").to_string();
+        let Some(header) = rows.first().cloned() else {
+            tables.insert(csv_old.clone(), Table { title, header: vec![], rows: vec![] });
             continue;
         };
         // row pages live in a sibling folder named like the database
-        let (db_name, _) = strip_id(csv_old.rsplit('/').next().unwrap(), true);
-        let db_stem = db_name.trim_end_matches(".csv").trim_end_matches(".CSV").to_string();
         let parent = dir_of(csv_old);
         let mut pages_by_title: HashMap<String, String> = HashMap::new();
         for (old, _) in &entries {
@@ -484,29 +539,27 @@ pub fn import_notion(zip_path: &Path, dest_dir: &Path, mut progress: impl FnMut(
             if dir_of(d) != parent && !(parent.is_empty() && !d.contains('/')) {
                 continue;
             }
-            if strip_id(folder, false).0 != db_stem {
+            if strip_id(folder, false).0 != title {
                 continue;
             }
-            let title = strip_id(old.rsplit('/').next().unwrap(), true).0;
-            pages_by_title.entry(title.trim_end_matches(".md").to_string()).or_insert(old.clone());
+            let page_title = strip_id(old.rsplit('/').next().unwrap(), true).0;
+            pages_by_title.entry(page_title.trim_end_matches(".md").to_string()).or_insert(old.clone());
         }
         let ncol = header.len();
-        let mut t = String::new();
-        t.push_str(&format!("| {} |\n", header.iter().map(|h| cell(h)).collect::<Vec<_>>().join(" | ")));
-        t.push_str(&format!("|{}\n", " --- |".repeat(ncol)));
+        let mut out_rows = Vec::new();
         for r in &rows[1..] {
             let mut r = r.clone();
             r.resize(ncol, String::new());
-            let mut cells: Vec<String> = r.iter().map(|c| cell(c)).collect();
-            if let Some(page_old) = pages_by_title.get(r[0].trim()) {
-                row_frontmatter.entry(page_old.clone()).or_insert_with(|| frontmatter(header, &r));
-                let link = relative(dir_of(new_md), &map[page_old]);
-                cells[0] = format!("[{}]({})", cells[0].replace('[', "\\[").replace(']', "\\]"), encode_link(&link));
-            }
-            t.push_str(&format!("| {} |\n", cells.join(" | ")));
+            let page = pages_by_title.get(r[0].trim()).map(|page_old| {
+                row_frontmatter.entry(page_old.clone()).or_insert_with(|| frontmatter(&header, &r));
+                map[page_old].clone()
+            });
+            out_rows.push((r, page));
         }
-        tables.insert(csv_old.clone(), format!("# {db_stem}\n\n{t}"));
+        tables.insert(csv_old.clone(), Table { title, header, rows: out_rows });
     }
+    // new `.md` path of each database → its table (to embed it where a page links to it)
+    let by_new_md: HashMap<String, &Table> = tables.iter().map(|(old, t)| (map[old].clone(), t)).collect();
 
     // Write everything (create_new: never overwrite).
     let total = entries.len();
@@ -519,11 +572,12 @@ pub fn import_notion(zip_path: &Path, dest_dir: &Path, mut progress: impl FnMut(
         let lower = old.to_ascii_lowercase();
         let bytes: Vec<u8> = if let Some(table) = tables.get(old) {
             summary.databases += 1;
-            table.clone().into_bytes()
+            format!("# {}\n\n{}", table.title, table.render(dir_of(new))).into_bytes()
         } else if lower.ends_with(".md") {
             summary.pages += 1;
             let text = String::from_utf8_lossy(data);
-            let mut md = convert_html(&rewrite_links(&text, old, new, &map, &mut summary.warnings));
+            let linked = rewrite_links(&text, old, new, &map, &mut summary.warnings);
+            let mut md = convert_html(&embed_tables(&linked, new, &by_new_md));
             if let Some(fm) = row_frontmatter.get(old) {
                 if !md.starts_with("---") {
                     md = format!("{fm}{md}");
@@ -619,7 +673,8 @@ mod tests {
         let home = fs::read_to_string(dest.join("Home.md")).unwrap();
         assert!(home.contains("[Child](Home/Child.md)"), "{home}");
         assert!(home.contains("![pic](Home/photo.png)"));
-        assert!(home.contains("[Tasks](Home/Tasks.md)"));
+        // inline database: embedded table under a bold link, row links relative to Home.md
+        assert!(home.contains("**[Tasks](Home/Tasks.md)**\n\n| Name | Status | Due |\n| --- | --- | --- |\n| [Write spec](Home/Tasks/Write%20spec.md) | Done | 2024-01-02 |"), "{home}");
         assert!(home.contains("https://notion.so/x"));
         assert!(home.contains("> [!note]\n> 💡 Tip text"), "{home}");
         let child = fs::read_to_string(dest.join("Home/Child.md")).unwrap();

@@ -11,7 +11,8 @@ import { QuickOpen } from "./search/QuickOpen";
 import { Jump, SearchPanel } from "./search/SearchPanel";
 import { Theme, applyTheme, loadTheme, saveTheme, store } from "./lib/settings";
 import { useNote, SaveStatus } from "./editor/useNote";
-import { resolveWikilink } from "./editor/obsidian";
+import { resolveHref, resolveWikilink } from "./editor/obsidian";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, TreeNode, baseName, flattenNotes, isWithin, noteTitle, parentDir } from "./lib/api";
 
 const showError = (e: unknown) => message(String(e), { title: "Notem", kind: "error" });
@@ -150,6 +151,18 @@ export default function App() {
       }
     },
     [notes, note.path, root, openNote, refresh],
+  );
+
+  const openHref = useCallback(
+    (href: string) => {
+      if (!root || !note.path) return;
+      const t = resolveHref(href, note.path, root, notes);
+      if (!t) return;
+      if (t.kind === "web") openUrl(t.url).catch(showError);
+      else if (t.kind === "note") openNote(t.path);
+      else showError(`"${t.path.slice(root.length + 1)}" isn't a note in this folder.`);
+    },
+    [notes, note.path, root, openNote],
   );
 
   const actions: SidebarActions = {
@@ -393,6 +406,7 @@ export default function App() {
                   notes={noteRefs}
                   linkExists={linkExists}
                   openLink={openLink}
+                  openHref={openHref}
                   jumpTo={jump}
                 />
               </div>

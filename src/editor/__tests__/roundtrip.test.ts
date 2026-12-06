@@ -97,7 +97,7 @@ describe("table insert", () => {
 });
 
 import { minimalEscape } from "../escape";
-import { resolveWikilink } from "../obsidian";
+import { resolveHref, resolveWikilink } from "../obsidian";
 import { fuzzyScore } from "../../lib/fuzzy";
 
 describe("minimalEscape", () => {
@@ -136,5 +136,24 @@ describe("fuzzyScore", () => {
     expect(fuzzyScore("meet", "Meeting notes")).toBeGreaterThan(fuzzyScore("meet", "My extra entry text"));
     expect(fuzzyScore("mtn", "Meeting notes")).toBeGreaterThan(-1);
     expect(fuzzyScore("zz", "Meeting")).toBe(-1);
+  });
+});
+
+describe("resolveHref", () => {
+  const root = "/v";
+  const notes = ["/v/Home.md", "/v/Home/Projects.md", "/v/Home/Tasks/Write spec.md", "/v/My Page (1).md"];
+  it("resolves relative, encoded and root links", () => {
+    expect(resolveHref("Home/Projects.md", "/v/Home.md", root, notes)).toEqual({ kind: "note", path: "/v/Home/Projects.md" });
+    expect(resolveHref("Tasks/Write%20spec.md", "/v/Home/Projects.md", root, notes)).toEqual({ kind: "note", path: "/v/Home/Tasks/Write spec.md" });
+    expect(resolveHref("../Home.md#top", "/v/Home/Projects.md", root, notes)).toEqual({ kind: "note", path: "/v/Home.md" });
+    expect(resolveHref("/My%20Page%20%281%29.md", "/v/Home/Projects.md", root, notes)).toEqual({ kind: "note", path: "/v/My Page (1).md" });
+    expect(resolveHref("Home/projects", "/v/Home.md", root, notes)).toEqual({ kind: "note", path: "/v/Home/Projects.md" });
+  });
+  it("web, anchors, escapes", () => {
+    expect(resolveHref("https://notion.so", "/v/Home.md", root, notes)).toEqual({ kind: "web", url: "https://notion.so" });
+    expect(resolveHref("#heading", "/v/Home.md", root, notes)).toBeNull();
+    expect(resolveHref("../../etc/passwd", "/v/Home.md", root, notes)).toBeNull();
+    expect(resolveHref("file:///etc", "/v/Home.md", root, notes)).toBeNull();
+    expect(resolveHref("Home/pic.png", "/v/Home.md", root, notes)).toEqual({ kind: "file", path: "/v/Home/pic.png" });
   });
 });

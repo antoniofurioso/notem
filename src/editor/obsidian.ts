@@ -13,6 +13,8 @@ export type WikiOptions = {
   exists: (target: string) => boolean;
   /** Open (or create) the note for a link target. */
   open: (target: string) => void;
+  /** A normal Markdown link `[text](href)` was clicked. */
+  openHref: (href: string) => void;
 };
 
 function decorate(doc: PMNode, selFrom: number, selTo: number, exists: WikiOptions["exists"]) {
@@ -72,7 +74,7 @@ function decorate(doc: PMNode, selFrom: number, selTo: number, exists: WikiOptio
 export const ObsidianSyntax = Extension.create<WikiOptions>({
   name: "obsidianSyntax",
   addOptions() {
-    return { exists: () => true, open: () => {} };
+    return { exists: () => true, open: () => {}, openHref: () => {} };
   },
   addProseMirrorPlugins() {
     const opts = this.options;
@@ -83,11 +85,21 @@ export const ObsidianSyntax = Extension.create<WikiOptions>({
           decorations: (state) => decorate(state.doc, state.selection.from, state.selection.to, opts.exists),
           handleDOMEvents: {
             mousedown: (_view, event) => {
-              const el = (event.target as HTMLElement).closest?.(".wikilink") as HTMLElement | null;
-              if (!el || event.button !== 0 || event.altKey) return false; // ⌥-click to edit the link text
-              event.preventDefault();
-              opts.open(el.dataset.target ?? "");
-              return true;
+              if (event.button !== 0 || event.altKey) return false; // ⌥-click to place the caret in a link
+              const target = event.target as HTMLElement;
+              const wiki = target.closest?.(".wikilink") as HTMLElement | null;
+              if (wiki) {
+                event.preventDefault();
+                opts.open(wiki.dataset.target ?? "");
+                return true;
+              }
+              const a = target.closest?.("a[href]") as HTMLAnchorElement | null;
+              if (a) {
+                event.preventDefault();
+                opts.openHref(a.getAttribute("href") ?? "");
+                return true;
+              }
+              return false;
             },
           },
         },
@@ -112,4 +124,37 @@ export function resolveWikilink(target: string, notes: string[], fromPath: strin
   if (!matches.length) return null;
   const dir = fromPath.slice(0, fromPath.lastIndexOf("/") + 1);
   return matches.find((p) => p.startsWith(dir) && !p.slice(dir.length).includes("/")) ?? [...matches].sort((a, b) => a.length - b.length)[0];
+}
+
+export type HrefTarget = { kind: "web"; url: string } | { kind: "note"; path: string } | { kind: "file"; path: string } | null;
+
+/**
+ * Resolve a Markdown link's href from the note at `fromPath`.
+ * Web/mail links → browser. Relative paths (percent-encoded, `../` ok) → a note
+ * in the vault; `/x.md` is vault-root relative like in Obsidian.
+ */
+export function resolveHref(href: string, fromPath: string, root: string, notes: string[]): HrefTarget {
+  const h = href.trim();
+  if (!h || h.startsWith("#")) return null;
+  if (/^(https?:|mailto:)/i.test(h)) return { kind: "web", url: h };
+  if (/^[a-z][a-z0-9+.-]*:/i.test(h)) return null; // other schemes: ignore
+  let p = h.replace(/[?#].*$/, "");
+  try {
+    p = decodeURIComponent(p);
+  } catch {
+    /* keep raw */
+  }
+  const base = p.startsWith("/") ? root : fromPath.slice(0, fromPath.lastIndexOf("/"));
+  const parts: string[] = [];
+  for (const seg of `${base}/${p.replace(/^\/+/, "")}`.split("/")) {
+    if (seg === "" || seg === ".") continue;
+    if (seg === "..") parts.pop();
+    else parts.push(seg);
+  }
+  const abs = "/" + parts.join("/");
+  if (!abs.startsWith(root + "/")) return null;
+  const lower = new Map(notes.map((n) => [n.toLowerCase(), n]));
+  const hit = lower.get(abs.toLowerCase()) ?? lower.get((abs + ".md").toLowerCase());
+  if (hit) return { kind: "note", path: hit };
+  return { kind: "file", path: abs };
 }

@@ -18,6 +18,7 @@ type Props = {
   notes: NoteRef[];
   linkExists: (target: string) => boolean;
   openLink: (target: string) => void;
+  openHref: (href: string) => void;
   /** Search hit to select and scroll to after opening. */
   jumpTo?: Jump | null;
 };
@@ -47,9 +48,9 @@ const imageFiles = (list: FileList | null | undefined) => Array.from(list ?? [])
  * editor (and undo history). The file is only rewritten after a real edit,
  * so opening a note never changes it on disk.
  */
-export function NoteEditor({ path, value, onChange, notes, linkExists, openLink, jumpTo }: Props) {
-  const live = useRef({ notes, linkExists, openLink });
-  live.current = { notes, linkExists, openLink };
+export function NoteEditor({ path, value, onChange, notes, linkExists, openLink, openHref, jumpTo }: Props) {
+  const live = useRef({ notes, linkExists, openLink, openHref });
+  live.current = { notes, linkExists, openLink, openHref };
   const initial = useMemo(() => splitFrontmatter(value), []); // eslint-disable-line react-hooks/exhaustive-deps
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
@@ -62,6 +63,7 @@ export function NoteEditor({ path, value, onChange, notes, linkExists, openLink,
       ObsidianSyntax.configure({
         exists: (t) => live.current.linkExists(t),
         open: (t) => live.current.openLink(t),
+        openHref: (h) => live.current.openHref(h),
       }),
     ],
     content: initial.body,

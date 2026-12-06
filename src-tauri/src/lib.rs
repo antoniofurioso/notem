@@ -263,6 +263,7 @@ async fn save_attachment(state: State<'_, AppState>, note_path: String, name: St
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_store::Builder::default().build())
         .manage(AppState::default())
         .menu(build_menu)
