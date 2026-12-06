@@ -1,0 +1,165 @@
+import { Editor, Extension, Range, ReactRenderer } from "@tiptap/react";
+import Suggestion, { SuggestionKeyDownProps, SuggestionProps } from "@tiptap/suggestion";
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import {
+  CheckSquare,
+  Code2,
+  Heading1,
+  Heading2,
+  Heading3,
+  List,
+  ListOrdered,
+  LucideIcon,
+  Minus,
+  Quote,
+  Type,
+} from "lucide-react";
+
+export type SlashItem = {
+  title: string;
+  hint: string;
+  icon: LucideIcon;
+  keywords: string[];
+  run: (editor: Editor, range: Range) => void;
+};
+
+const chain = (e: Editor, r: Range) => e.chain().focus().deleteRange(r);
+
+export const SLASH_ITEMS: SlashItem[] = [
+  { title: "Text", hint: "Plain paragraph", icon: Type, keywords: ["paragraph", "p"], run: (e, r) => chain(e, r).setParagraph().run() },
+  { title: "Heading 1", hint: "Big section heading", icon: Heading1, keywords: ["h1", "title"], run: (e, r) => chain(e, r).setHeading({ level: 1 }).run() },
+  { title: "Heading 2", hint: "Medium section heading", icon: Heading2, keywords: ["h2", "subtitle"], run: (e, r) => chain(e, r).setHeading({ level: 2 }).run() },
+  { title: "Heading 3", hint: "Small section heading", icon: Heading3, keywords: ["h3"], run: (e, r) => chain(e, r).setHeading({ level: 3 }).run() },
+  { title: "Bulleted list", hint: "Simple bulleted list", icon: List, keywords: ["ul", "bullet", "-"], run: (e, r) => chain(e, r).toggleBulletList().run() },
+  { title: "Numbered list", hint: "List with numbering", icon: ListOrdered, keywords: ["ol", "ordered", "1."], run: (e, r) => chain(e, r).toggleOrderedList().run() },
+  { title: "To-do list", hint: "Track tasks with checkboxes", icon: CheckSquare, keywords: ["todo", "task", "check", "[]"], run: (e, r) => chain(e, r).toggleTaskList().run() },
+  { title: "Quote", hint: "Capture a quote", icon: Quote, keywords: ["blockquote", ">"], run: (e, r) => chain(e, r).toggleBlockquote().run() },
+  { title: "Code", hint: "Code block", icon: Code2, keywords: ["codeblock", "```", "pre"], run: (e, r) => chain(e, r).toggleCodeBlock().run() },
+  { title: "Divider", hint: "Visual separator", icon: Minus, keywords: ["hr", "line", "---", "separator"], run: (e, r) => chain(e, r).setHorizontalRule().run() },
+];
+
+export function filterSlashItems(query: string): SlashItem[] {
+  const q = query.toLowerCase().trim();
+  if (!q) return SLASH_ITEMS;
+  return SLASH_ITEMS.filter(
+    (i) => i.title.toLowerCase().includes(q) || i.keywords.some((k) => k.startsWith(q)),
+  );
+}
+
+type ListHandle = { onKeyDown: (p: SuggestionKeyDownProps) => boolean };
+
+const SlashList = forwardRef<ListHandle, SuggestionProps<SlashItem>>(function SlashList(props, ref) {
+  const [index, setIndex] = useState(0);
+  const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => setIndex(0), [props.items]);
+  useLayoutEffect(() => {
+    listRef.current?.querySelector(`[data-i="${index}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [index]);
+
+  const pick = (i: number) => {
+    const item = props.items[i];
+    if (item) props.command(item);
+  };
+
+  useImperativeHandle(ref, () => ({
+    onKeyDown: ({ event }) => {
+      const n = props.items.length;
+      if (!n) return false;
+      if (event.key === "ArrowDown") return setIndex((i) => (i + 1) % n), true;
+      if (event.key === "ArrowUp") return setIndex((i) => (i + n - 1) % n), true;
+      if (event.key === "Enter" || event.key === "Tab") return pick(index), true;
+      return false;
+    },
+  }));
+
+  if (!props.items.length) {
+    return <div className="slash-menu px-3 py-2 text-[13px] text-neutral-400">No results</div>;
+  }
+  return (
+    <div ref={listRef} className="slash-menu max-h-80 w-72 overflow-y-auto p-1">
+      <div className="px-2 pb-1 pt-1.5 text-[11px] font-medium text-neutral-400">Basic blocks</div>
+      {props.items.map((item, i) => {
+        const Icon = item.icon;
+        return (
+          <button
+            key={item.title}
+            data-i={i}
+            onMouseEnter={() => setIndex(i)}
+            onMouseDown={(e) => {
+              e.preventDefault();
+              pick(i);
+            }}
+            className={`flex w-full items-center gap-3 rounded-md px-2 py-1.5 text-left ${
+              i === index ? "bg-black/[.06] dark:bg-white/[.08]" : ""
+            }`}
+          >
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-black/10 bg-white dark:border-white/10 dark:bg-neutral-900">
+              <Icon size={18} strokeWidth={1.75} />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-[14px] leading-tight">{item.title}</span>
+              <span className="block truncate text-[12px] text-neutral-400">{item.hint}</span>
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+});
+
+function place(el: HTMLElement, rect: DOMRect | null | undefined) {
+  if (!rect) return;
+  const h = el.offsetHeight || 320;
+  const below = rect.bottom + 6;
+  const top = below + h > window.innerHeight - 8 ? Math.max(8, rect.top - h - 6) : below;
+  el.style.top = `${top}px`;
+  el.style.left = `${Math.min(rect.left, window.innerWidth - 300)}px`;
+}
+
+/** Notion-style "/" command menu. */
+export const SlashCommand = Extension.create({
+  name: "slashCommand",
+  addProseMirrorPlugins() {
+    return [
+      Suggestion<SlashItem>({
+        editor: this.editor,
+        char: "/",
+        allowSpaces: false,
+        // don't trigger inside code blocks
+        allow: ({ state, range }) => !state.doc.resolve(range.from).parent.type.spec.code,
+        items: ({ query }) => filterSlashItems(query),
+        command: ({ editor, range, props }) => props.run(editor, range),
+        render: () => {
+          let r: ReactRenderer<ListHandle, SuggestionProps<SlashItem>> | null = null;
+          const wrap = document.createElement("div");
+          wrap.className =
+            "fixed z-50 rounded-lg border border-black/10 bg-white shadow-xl dark:border-white/10 dark:bg-neutral-800";
+          return {
+            onStart: (props) => {
+              r = new ReactRenderer(SlashList, { props, editor: props.editor });
+              wrap.appendChild(r.element);
+              document.body.appendChild(wrap);
+              requestAnimationFrame(() => place(wrap, props.clientRect?.()));
+            },
+            onUpdate: (props) => {
+              r?.updateProps(props);
+              place(wrap, props.clientRect?.());
+            },
+            onKeyDown: (props) => {
+              if (props.event.key === "Escape") {
+                wrap.remove();
+                return true;
+              }
+              return r?.ref?.onKeyDown(props) ?? false;
+            },
+            onExit: () => {
+              wrap.remove();
+              r?.destroy();
+              r = null;
+            },
+          };
+        },
+      }),
+    ];
+  },
+});

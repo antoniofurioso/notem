@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { open as openDialog, message } from "@tauri-apps/plugin-dialog";
-import { load, Store } from "@tauri-apps/plugin-store";
+import { Settings as SettingsIcon, Code2 } from "lucide-react";
 import { Sidebar, SidebarActions } from "./sidebar/Sidebar";
 import { PlainEditor } from "./editor/PlainEditor";
+import { NoteEditor } from "./editor/NoteEditor";
+import { Settings } from "./components/Settings";
+import { Theme, applyTheme, loadTheme, saveTheme, store } from "./lib/settings";
 import { useNote, SaveStatus } from "./editor/useNote";
 import { api, TreeNode, isWithin, noteTitle, parentDir } from "./lib/api";
 
-let storePromise: Promise<Store> | null = null;
-const store = () => (storePromise ??= load("settings.json", { autoSave: true, defaults: {} }));
 
 const showError = (e: unknown) => message(String(e), { title: "Notem", kind: "error" });
 
@@ -18,6 +19,23 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [renaming, setRenaming] = useState<string | null>(null);
   const note = useNote();
+  const [theme, setThemeState] = useState<Theme>("system");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [sourceMode, setSourceMode] = useState(false);
+
+  useEffect(() => {
+    applyTheme("system");
+    loadTheme().then((t) => {
+      setThemeState(t);
+      applyTheme(t);
+    });
+  }, []);
+
+  const setTheme = (t: Theme) => {
+    setThemeState(t);
+    applyTheme(t);
+    saveTheme(t);
+  };
 
   const refresh = useCallback(async () => {
     try {
@@ -134,7 +152,13 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!e.metaKey) return;
-      if (e.key === "\\") {
+      if (e.key === ",") {
+        e.preventDefault();
+        setSettingsOpen((v) => !v);
+      } else if (e.shiftKey && e.key.toLowerCase() === "m") {
+        e.preventDefault();
+        setSourceMode((v) => !v);
+      } else if (e.key === "\\") {
         e.preventDefault();
         setSidebarOpen((v) => !v);
       } else if (e.key.toLowerCase() === "n" && root) {
@@ -196,13 +220,37 @@ export default function App() {
           <span data-tauri-drag-region className="truncate">
             {note.path ? noteTitle(note.path) : ""}
           </span>
-          <StatusDot status={note.status} />
+          <div className="flex shrink-0 items-center gap-1">
+            <StatusDot status={note.status} />
+            {note.path && (
+              <button
+                title="Markdown source (⌘⇧M)"
+                onClick={() => setSourceMode((v) => !v)}
+                className={`rounded-md p-1.5 hover:bg-black/[.05] dark:hover:bg-white/[.08] ${sourceMode ? "text-blue-500" : ""}`}
+              >
+                <Code2 size={16} strokeWidth={1.75} />
+              </button>
+            )}
+            <button
+              title="Settings (⌘,)"
+              onClick={() => setSettingsOpen(true)}
+              className="rounded-md p-1.5 hover:bg-black/[.05] dark:hover:bg-white/[.08]"
+            >
+              <SettingsIcon size={16} strokeWidth={1.75} />
+            </button>
+          </div>
         </header>
-        <div className="min-h-0 flex-1 overflow-hidden">
+        <div className="min-h-0 flex-1 overflow-y-auto">
           {note.path ? (
-            <div className="mx-auto h-full max-w-[720px] px-8 pb-8">
-              <PlainEditor path={note.path} value={note.content} onChange={note.change} />
-            </div>
+            sourceMode ? (
+              <div className="mx-auto h-full max-w-[720px] px-12 pb-8">
+                <PlainEditor path={note.path} value={note.content} onChange={note.change} />
+              </div>
+            ) : (
+              <div className="mx-auto max-w-[720px] px-12 pt-6">
+                <NoteEditor key={note.path} value={note.content} onChange={note.change} />
+              </div>
+            )
           ) : (
             <div className="flex h-full items-center justify-center text-sm text-neutral-400">
               Select a note or press ⌘N
@@ -210,6 +258,18 @@ export default function App() {
           )}
         </div>
       </main>
+      {settingsOpen && (
+        <Settings
+          theme={theme}
+          setTheme={setTheme}
+          folder={root}
+          onChangeFolder={() => {
+            setSettingsOpen(false);
+            pickFolder();
+          }}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
     </div>
   );
 }

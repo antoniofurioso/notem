@@ -15,10 +15,15 @@
 
 ## Why Notem
 
+- **Writes like Notion.** Type `/` for headings, lists, to-dos, quotes, code and dividers. Markdown shortcuts (`# `, `- `, `[] `, `> `, ```` ``` ````, `---`) work as you type.
 - **Files are the truth.** Every note is a plain Markdown file on disk. Delete Notem and your notes still open in any editor.
 - **Works with your Obsidian vault.** Open an existing vault as-is.
 - **Light and fast.** ~5 MB app, native window, built with Tauri.
 - **Never loses data.** Autosave 500 ms after you stop typing, atomic writes, deletes go to the system Trash.
+
+<p align="center">
+  <img src="docs/slash-menu.png" width="640" alt="Slash menu" />
+</p>
 
 ## Install
 
@@ -41,6 +46,9 @@ Requires macOS 11 or later (Apple Silicon and Intel).
 | ⌘N | New note |
 | ⌘O | Open folder |
 | ⌘\ | Toggle sidebar |
+| ⌘⇧M | Toggle Markdown source |
+| ⌘, | Settings (light / dark / system theme) |
+| / | Block menu |
 | ⌘S | Save now (it autosaves anyway) |
 
 Right-click in the sidebar to create notes and folders, rename, or move to Trash. Drag notes and folders to move them.
@@ -48,8 +56,9 @@ Right-click in the sidebar to create notes and folders, rename, or move to Trash
 ## Roadmap
 
 - [x] Open a folder, sidebar tree, autosaving editor
-- [ ] Notion-style WYSIWYG editor with exact Markdown round-trip
-- [ ] `/` slash menu, selection toolbar, tables, callouts, images
+- [x] Notion-style WYSIWYG editor (files untouched unless you edit)
+- [x] `/` slash menu, light / dark theme
+- [ ] Selection toolbar, tables, callouts, images
 - [ ] `[[wikilinks]]` and frontmatter properties
 - [ ] Quick open (⌘P) and full-text search (⌘⇧F)
 - [ ] Live file watching
@@ -66,7 +75,7 @@ npm install
 npm run tauri dev
 ```
 
-Release build: `npm run tauri build`. Tests: `cd src-tauri && cargo test`.
+Release build: `npm run tauri build`. Tests: `npm test` (Markdown round-trip) and `cd src-tauri && cargo test`.
 
 Releases are built by GitHub Actions when a `v*` tag is pushed.
 

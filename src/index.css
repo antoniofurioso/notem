@@ -26,3 +26,149 @@ input {
   user-select: text;
   -webkit-user-select: text;
 }
+
+/* Theme follows the `dark` class on <html> (set from Settings: System / Light / Dark). */
+@custom-variant dark (&:where(.dark, .dark *));
+
+html.dark {
+  color-scheme: dark;
+}
+html.light {
+  color-scheme: light;
+}
+
+/* ---------- Notion-style editor ---------- */
+.notem-prose {
+  outline: none;
+  font-size: 16px;
+  line-height: 1.65;
+  color: rgb(55 53 47);
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+  caret-color: currentColor;
+}
+.dark .notem-prose {
+  color: rgb(230 230 228);
+}
+.notem-prose > * + * {
+  margin-top: 0.15em;
+}
+.notem-prose p {
+  margin: 0;
+  padding: 3px 2px;
+  min-height: 1.65em;
+}
+.notem-prose h1,
+.notem-prose h2,
+.notem-prose h3,
+.notem-prose h4,
+.notem-prose h5,
+.notem-prose h6 {
+  font-weight: 600;
+  line-height: 1.3;
+  padding: 3px 2px;
+  margin: 0;
+}
+.notem-prose h1 { font-size: 1.875em; margin-top: 1.1em; }
+.notem-prose h2 { font-size: 1.5em; margin-top: 0.9em; }
+.notem-prose h3 { font-size: 1.25em; margin-top: 0.7em; }
+.notem-prose h4, .notem-prose h5, .notem-prose h6 { font-size: 1.05em; margin-top: 0.6em; }
+.notem-prose > :first-child { margin-top: 0; }
+
+.notem-prose strong { font-weight: 600; }
+.notem-prose a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: rgb(55 53 47 / 0.4);
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.dark .notem-prose a { text-decoration-color: rgb(255 255 255 / 0.4); }
+
+.notem-prose code {
+  font-family: var(--font-mono);
+  font-size: 85%;
+  color: #eb5757;
+  background: rgb(135 131 120 / 0.15);
+  border-radius: 4px;
+  padding: 0.2em 0.4em;
+}
+.notem-prose pre {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  line-height: 1.5;
+  background: rgb(247 246 243);
+  border-radius: 6px;
+  padding: 16px 20px;
+  margin: 6px 0;
+  overflow-x: auto;
+  tab-size: 2;
+}
+.dark .notem-prose pre { background: rgb(255 255 255 / 0.05); }
+.notem-prose pre code { color: inherit; background: none; padding: 0; font-size: inherit; }
+
+.notem-prose blockquote {
+  margin: 6px 0;
+  padding: 0 14px;
+  border-left: 3px solid currentColor;
+}
+
+.notem-prose hr {
+  border: none;
+  border-top: 1px solid rgb(55 53 47 / 0.16);
+  margin: 14px 0;
+}
+.dark .notem-prose hr { border-top-color: rgb(255 255 255 / 0.14); }
+
+.notem-prose ul,
+.notem-prose ol {
+  margin: 2px 0;
+  padding-left: 1.6em;
+}
+.notem-prose ul { list-style: disc; }
+.notem-prose ul ul { list-style: circle; }
+.notem-prose ul ul ul { list-style: square; }
+.notem-prose ol { list-style: decimal; }
+.notem-prose li > p { padding: 1px 2px; }
+.notem-prose li::marker { color: rgb(55 53 47 / 0.75); }
+.dark .notem-prose li::marker { color: rgb(255 255 255 / 0.6); }
+
+.notem-prose ul[data-type="taskList"] {
+  list-style: none;
+  padding-left: 0.2em;
+}
+.notem-prose ul[data-type="taskList"] li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5em;
+}
+.notem-prose ul[data-type="taskList"] li > label {
+  flex: none;
+  margin-top: 0.42em;
+  user-select: none;
+}
+.notem-prose ul[data-type="taskList"] li > div { flex: 1; min-width: 0; }
+.notem-prose ul[data-type="taskList"] input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: #2383e2;
+  cursor: pointer;
+}
+.notem-prose ul[data-type="taskList"] li[data-checked="true"] > div {
+  color: rgb(55 53 47 / 0.5);
+  text-decoration: line-through;
+}
+.dark .notem-prose ul[data-type="taskList"] li[data-checked="true"] > div { color: rgb(255 255 255 / 0.4); }
+
+/* Placeholder on the empty line under the cursor */
+.notem-prose .is-empty::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  pointer-events: none;
+  color: rgb(55 53 47 / 0.35);
+}
+.dark .notem-prose .is-empty::before { color: rgb(255 255 255 / 0.3); }
+
+.notem-prose ::selection { background: rgb(35 131 226 / 0.25); }

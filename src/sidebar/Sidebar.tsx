@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { ChevronRight, FileText, Folder, FolderOpen } from "lucide-react";
 import { ContextMenu, MenuItem } from "../components/ContextMenu";
 import { TreeNode, baseName, isWithin, parentDir } from "../lib/api";
 
@@ -111,8 +112,17 @@ export function Sidebar({ tree, activePath, renaming, setRenaming, actions }: Pr
                 : "hover:bg-black/[.04] dark:hover:bg-white/[.05]"
           }`}
         >
-          <span className="w-3.5 shrink-0 text-[10px] text-neutral-400">
-            {node.isDir ? (isOpen ? "▾" : "▸") : ""}
+          <span className="flex w-3.5 shrink-0 justify-center text-neutral-400">
+            {node.isDir && (
+              <ChevronRight size={12} strokeWidth={2.25} className={`transition-transform ${isOpen ? "rotate-90" : ""}`} />
+            )}
+          </span>
+          <span className="mr-1 shrink-0 text-neutral-400 dark:text-neutral-500">
+            {node.isDir ? (
+              isOpen ? <FolderOpen size={15} strokeWidth={1.75} /> : <Folder size={15} strokeWidth={1.75} />
+            ) : (
+              <FileText size={15} strokeWidth={1.75} />
+            )}
           </span>
           {renaming === node.path ? (
             <RenameInput
