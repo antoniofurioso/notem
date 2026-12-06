@@ -37,6 +37,15 @@
 
 ## Install
 
+**With Homebrew:**
+
+```bash
+brew trust antoniofurioso/notem
+brew install --cask antoniofurioso/notem/notem
+```
+
+**Or by hand:**
+
 1. Download the latest `Notem_x.y.z_universal.dmg` from [Releases](../../releases).
 2. Open the `.dmg` and drag **Notem** into **Applications**.
 3. First launch: Notem isn't signed yet, so macOS will block it. Either
@@ -48,6 +57,8 @@
 4. Click **Open folder…** and pick the folder with your notes (or an empty one).
 
 Requires macOS 11 or later (Apple Silicon and Intel).
+
+**Updates:** from 0.7.0 on, Notem checks GitHub for new versions and offers to install them (Notem → Check for Updates…, or turn automatic checks off in Settings). Updates are signed, and the app refuses one that isn't.
 
 ## Use
 
@@ -86,7 +97,8 @@ Right-click in the sidebar to create notes and folders, rename, or move to Trash
 - [x] Quick open (⌘P) and full-text search (⌘⇧F)
 - [x] Live file watching with conflict handling
 - [x] Notion export importer
-- [ ] Later: signed & notarized builds, Homebrew cask, auto-updates
+- [x] Homebrew cask, auto-updates
+- [ ] Later: signed & notarized builds (Apple Developer ID)
 
 ## Build from source
 
@@ -101,7 +113,12 @@ npm run tauri dev
 
 Release build: `npm run tauri build`. Tests: `npm test` (Markdown round-trip) and `cd src-tauri && cargo test`.
 
-Releases are built by GitHub Actions when a `v*` tag is pushed.
+### Releasing
+
+1. Bump `version` in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`, commit, push a `v*` tag. GitHub Actions builds the universal `.dmg`, the signed update bundle and `latest.json`.
+2. When the release is up: `scripts/bump-cask.sh <version>` points the Homebrew cask at it.
+
+The update-signing key lives in `~/.tauri/notem.key` (keep a backup: without it, installed apps can't be updated) and in the repo secrets `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Its public half is in `tauri.conf.json`.
 
 ## License
 

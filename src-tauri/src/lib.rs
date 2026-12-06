@@ -176,6 +176,7 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         true,
         &[
             &PredefinedMenuItem::about(app, Some("About Notem"), Some(AboutMetadata::default()))?,
+            &item("check-updates", "Check for Updates…", None)?,
             &PredefinedMenuItem::separator(app)?,
             &item("settings", "Settings…", Some("CmdOrCtrl+Comma"))?,
             &PredefinedMenuItem::separator(app)?,
@@ -271,6 +272,8 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_store::Builder::default().build())
         .manage(AppState::default())
         .menu(build_menu)

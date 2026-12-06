@@ -8,6 +8,7 @@ import { Settings as SettingsIcon, Code2, Search, Columns2, TableOfContents } fr
 import { Sidebar, SidebarActions } from "./sidebar/Sidebar";
 import { Settings } from "./components/Settings";
 import { ImportDialog, ImportState } from "./components/ImportDialog";
+import { CHECK_UPDATES_EVENT, UpdateBanner } from "./components/UpdateBanner";
 import { QuickOpen } from "./search/QuickOpen";
 import { Jump, SearchPanel } from "./search/SearchPanel";
 import { Theme, applyTheme, loadTheme, saveTheme, store } from "./lib/settings";
@@ -327,6 +328,8 @@ export default function App() {
         return setPanel((p) => (p === "workspaces" ? null : "workspaces"));
       case "import-notion":
         return importNotion();
+      case "check-updates":
+        return window.dispatchEvent(new Event(CHECK_UPDATES_EVENT));
     }
   };
   const runRef = useRef(runCommand);
@@ -587,6 +590,7 @@ export default function App() {
           onClose={() => setPanel(null)}
         />
       )}
+      <UpdateBanner />
       {importState && <ImportDialog state={importState} onClose={() => setImportState(null)} />}
     </div>
   );

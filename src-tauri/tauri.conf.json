@@ -51,6 +51,15 @@
     ],
     "macOS": {
       "minimumSystemVersion": "11.0"
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDRCMDQzRkJGRDk1NEE5REQKUldUZHFWVFp2ejhFUzBpeXNCU0h1L0N5aFB2OGdpazlEcHBWUExaSlRiTGpSZURuMVBTdUl6MU8K",
+      "endpoints": [
+        "https://github.com/antoniofurioso/notem/releases/latest/download/latest.json"
+      ]
     }
   }
 }

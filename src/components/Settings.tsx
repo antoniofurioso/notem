@@ -1,4 +1,6 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import { getVersion } from "@tauri-apps/api/app";
+import { store } from "../lib/settings";
 import { Monitor, Moon, Sun, X } from "lucide-react";
 import { Theme } from "../lib/settings";
 
@@ -54,6 +56,8 @@ export function Settings({ theme, setTheme, folder, onChangeFolder, onClose }: P
           ))}
         </div>
 
+        <UpdatesSetting />
+
         <div className="mb-1.5 text-[12px] font-medium text-neutral-500">Workspace folder</div>
         <div className="flex items-center gap-2">
           <div className="min-w-0 flex-1 truncate rounded-md bg-black/[.04] px-2.5 py-1.5 font-mono text-[12px] dark:bg-white/[.06]" title={folder ?? ""}>
@@ -67,6 +71,34 @@ export function Settings({ theme, setTheme, folder, onChangeFolder, onClose }: P
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+function UpdatesSetting() {
+  const [auto, setAuto] = useState(true);
+  const [version, setVersion] = useState("");
+  useEffect(() => {
+    store()
+      .then((s) => s.get<boolean>("autoUpdate"))
+      .then((v) => setAuto(v !== false));
+    getVersion().then(setVersion).catch(() => {});
+  }, []);
+  return (
+    <div className="mb-5">
+      <div className="mb-1.5 text-[12px] font-medium text-neutral-500">Updates</div>
+      <label className="flex items-center gap-2 text-[13px]">
+        <input
+          type="checkbox"
+          checked={auto}
+          onChange={async (e) => {
+            setAuto(e.target.checked);
+            await (await store()).set("autoUpdate", e.target.checked);
+          }}
+        />
+        Check for updates automatically
+        {version && <span className="ml-auto text-[12px] text-neutral-400">Version {version}</span>}
+      </label>
     </div>
   );
 }
