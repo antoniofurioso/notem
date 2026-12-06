@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getCurrentWindow } from "@tauri-apps/api/window";
-import { api, isWithin } from "../lib/api";
+import { api } from "../lib/api";
 
 export type SaveStatus = "saved" | "dirty" | "saving" | { error: string };
 
@@ -9,14 +8,21 @@ export type Conflict = { kind: "changed"; disk: string } | { kind: "deleted" };
 
 const AUTOSAVE_MS = 500;
 
+/** Fired by the app when the watcher reports changes: `detail` = changed paths. */
+export const VAULT_CHANGED_EVENT = "notem:vault-changed";
+
+/** Every open note's flush, so the app can save all before rename/move/close. */
+const flushers = new Set<() => Promise<void>>();
+export const flushAllNotes = () => Promise.all([...flushers].map((f) => f())).then(() => {});
+
 /**
- * Owns the open note: loading, debounced autosave, flushing before anything
- * that could move the file (rename, move, trash, switch), and picking up
- * edits made by other apps without overwriting them.
+ * One open note (one per pane): loads `path`, autosaves 500 ms after typing
+ * stops, flushes on unmount / window close, and picks up edits made by other
+ * apps without overwriting them.
  */
-export function useNote() {
-  const [path, setPath] = useState<string | null>(null);
-  const [content, setContent] = useState("");
+export function useNoteFile(path: string | null) {
+  const [content, setContent] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [status, setStatus] = useState<SaveStatus>("saved");
   const [conflict, setConflict] = useState<Conflict | null>(null);
   /** Bumped when content is replaced from disk, so the editor remounts. */
@@ -24,9 +30,7 @@ export function useNote() {
 
   const pending = useRef<{ path: string; content: string } | null>(null);
   const timer = useRef<number | undefined>(undefined);
-  const pathRef = useRef<string | null>(null);
-  pathRef.current = path;
-  /** What we last read from / wrote to disk for the open note. */
+  /** What we last read from / wrote to disk. */
   const lastDisk = useRef<string | null>(null);
   const conflictRef = useRef<Conflict | null>(null);
   conflictRef.current = conflict;
@@ -39,7 +43,7 @@ export function useNote() {
     setStatus("saving");
     try {
       await api.writeNote(p.path, p.content);
-      if (p.path === pathRef.current) lastDisk.current = p.content;
+      lastDisk.current = p.content;
       if (!pending.current) setStatus("saved");
     } catch (e) {
       if (!pending.current) pending.current = p;
@@ -47,43 +51,39 @@ export function useNote() {
     }
   }, []);
 
+  // Load on mount / path change; flush the previous note first.
+  useEffect(() => {
+    let alive = true;
+    setContent(null);
+    setLoadError(null);
+    setConflict(null);
+    setStatus("saved");
+    if (!path) return;
+    api
+      .readNote(path)
+      .then((text) => {
+        if (!alive) return;
+        lastDisk.current = text;
+        setContent(text);
+      })
+      .catch((e) => alive && setLoadError(String(e)));
+    return () => {
+      alive = false;
+      void flush();
+    };
+  }, [path, flush]);
+
   const change = useCallback(
     (text: string) => {
       setContent(text);
-      if (!pathRef.current) return;
-      pending.current = { path: pathRef.current, content: text };
+      if (!path) return;
+      pending.current = { path, content: text };
       setStatus("dirty");
       window.clearTimeout(timer.current);
       timer.current = window.setTimeout(flush, AUTOSAVE_MS);
     },
-    [flush],
+    [path, flush],
   );
-
-  const open = useCallback(
-    async (p: string | null) => {
-      await flush();
-      setConflict(null);
-      pending.current = null;
-      if (!p) {
-        setPath(null);
-        setContent("");
-        lastDisk.current = null;
-        return;
-      }
-      const text = await api.readNote(p);
-      lastDisk.current = text;
-      setPath(p);
-      setContent(text);
-      setStatus("saved");
-    },
-    [flush],
-  );
-
-  /** Path of the open note (or a folder containing it) changed on disk. */
-  const relocated = useCallback((from: string, to: string) => {
-    const cur = pathRef.current;
-    if (cur && isWithin(cur, from)) setPath(to + cur.slice(from.length));
-  }, []);
 
   const loadFromDisk = useCallback((text: string) => {
     window.clearTimeout(timer.current);
@@ -95,62 +95,54 @@ export function useNote() {
     setVersion((v) => v + 1);
   }, []);
 
-  /** The watcher saw the open note change. Reload it, or flag a conflict if we have unsaved edits. */
+  /** The file may have changed on disk: reload, or flag a conflict if we have unsaved edits. */
   const externalChange = useCallback(async () => {
-    const p = pathRef.current;
-    if (!p) return;
+    if (!path) return;
     let disk: string;
     try {
-      disk = await api.readNote(p);
+      disk = await api.readNote(path);
     } catch {
-      // gone (deleted or renamed elsewhere): keep the text, let the user decide
       setConflict({ kind: "deleted" });
       return;
     }
-    if (p !== pathRef.current || disk === lastDisk.current) return; // our own write, or no real change
+    if (disk === lastDisk.current) return; // our own write, or no real change
     const ours = pending.current?.content;
-    if (ours === undefined || ours === disk) {
-      loadFromDisk(disk);
-    } else {
+    if (ours === undefined || ours === disk) loadFromDisk(disk);
+    else {
       window.clearTimeout(timer.current);
       setConflict({ kind: "changed", disk });
     }
-  }, [loadFromDisk]);
+  }, [path, loadFromDisk]);
 
-  /** Conflict resolution. */
+  // React to watcher events for this file (or a full rescan of the folder).
+  useEffect(() => {
+    if (!path) return;
+    const on = (e: Event) => {
+      const paths = (e as CustomEvent<string[]>).detail;
+      if (paths.some((p) => p === path || path.startsWith(p + "/"))) externalChange();
+    };
+    window.addEventListener(VAULT_CHANGED_EVENT, on);
+    return () => window.removeEventListener(VAULT_CHANGED_EVENT, on);
+  }, [path, externalChange]);
+
   const takeDiskVersion = useCallback(() => {
     if (conflictRef.current?.kind === "changed") loadFromDisk(conflictRef.current.disk);
   }, [loadFromDisk]);
 
   const keepMine = useCallback(async () => {
-    const p = pathRef.current;
-    if (!p) return;
-    pending.current = { path: p, content: pending.current?.content ?? content };
+    if (!path || content === null) return;
+    pending.current = { path, content: pending.current?.content ?? content };
     conflictRef.current = null;
     setConflict(null);
     await flush();
-  }, [content, flush]);
+  }, [path, content, flush]);
 
-  // Flush before the window closes.
   useEffect(() => {
-    const unlisten = getCurrentWindow().onCloseRequested(() => flush());
+    flushers.add(flush);
     return () => {
-      unlisten.then((f) => f());
+      flushers.delete(flush);
     };
   }, [flush]);
 
-  return {
-    path,
-    content,
-    status,
-    conflict,
-    version,
-    change,
-    open,
-    flush,
-    relocated,
-    externalChange,
-    takeDiskVersion,
-    keepMine,
-  };
+  return { content, loadError, status, conflict, version, change, flush, takeDiskVersion, keepMine };
 }

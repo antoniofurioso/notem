@@ -4,7 +4,8 @@ import { ContextMenu, MenuItem } from "../components/ContextMenu";
 import { TreeNode, baseName, isWithin, parentDir } from "../lib/api";
 
 export type SidebarActions = {
-  open: (path: string) => void;
+  /** mode: replace current tab, new tab (⌘-click) or the pane to the right */
+  open: (path: string, mode?: "replace" | "tab" | "split") => void;
   newNote: (dir: string) => void;
   newFolder: (dir: string) => void;
   rename: (path: string, newName: string) => void;
@@ -47,10 +48,18 @@ export function Sidebar({ tree, activePath, renaming, setRenaming, actions }: Pr
 
   const menuItems = (node: TreeNode | null): MenuItem[] => {
     const dir = node ? (node.isDir ? node.path : parentDir(node.path)) : tree.path;
-    const items: MenuItem[] = [
+    const items: MenuItem[] = [];
+    if (node && !node.isDir) {
+      items.push(
+        { label: "Open in new tab", onSelect: () => actions.open(node.path, "tab") },
+        { label: "Open to the right", onSelect: () => actions.open(node.path, "split") },
+        "separator",
+      );
+    }
+    items.push(
       { label: "New note", onSelect: () => actions.newNote(dir) },
       { label: "New folder", onSelect: () => actions.newFolder(dir) },
-    ];
+    );
     if (node) {
       items.push(
         "separator",
@@ -97,7 +106,7 @@ export function Sidebar({ tree, activePath, renaming, setRenaming, actions }: Pr
             e.dataTransfer.setData(DRAG_MIME, node.path);
             e.dataTransfer.effectAllowed = "move";
           }}
-          onClick={() => (node.isDir ? toggle(node.path) : actions.open(node.path))}
+          onClick={(e) => (node.isDir ? toggle(node.path) : actions.open(node.path, e.metaKey ? "tab" : "replace"))}
           onContextMenu={(e) => {
             e.preventDefault();
             e.stopPropagation();

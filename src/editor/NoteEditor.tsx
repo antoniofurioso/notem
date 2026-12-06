@@ -17,8 +17,10 @@ type Props = {
   /** All notes, for [[ suggestions. */
   notes: NoteRef[];
   linkExists: (target: string) => boolean;
-  openLink: (target: string) => void;
-  openHref: (href: string) => void;
+  openLink: (target: string, newTab: boolean) => void;
+  openHref: (href: string, newTab: boolean) => void;
+  /** Reports the live editor (for the outline). */
+  onEditor?: (editor: Editor | null) => void;
   /** Search hit to select and scroll to after opening. */
   jumpTo?: Jump | null;
 };
@@ -48,7 +50,7 @@ const imageFiles = (list: FileList | null | undefined) => Array.from(list ?? [])
  * editor (and undo history). The file is only rewritten after a real edit,
  * so opening a note never changes it on disk.
  */
-export function NoteEditor({ path, value, onChange, notes, linkExists, openLink, openHref, jumpTo }: Props) {
+export function NoteEditor({ path, value, onChange, notes, linkExists, openLink, openHref, jumpTo, onEditor }: Props) {
   const live = useRef({ notes, linkExists, openLink, openHref });
   live.current = { notes, linkExists, openLink, openHref };
   const initial = useMemo(() => splitFrontmatter(value), []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -62,8 +64,8 @@ export function NoteEditor({ path, value, onChange, notes, linkExists, openLink,
       WikiSuggest.configure({ getNotes: () => live.current.notes }),
       ObsidianSyntax.configure({
         exists: (t) => live.current.linkExists(t),
-        open: (t) => live.current.openLink(t),
-        openHref: (h) => live.current.openHref(h),
+        open: (t, nt) => live.current.openLink(t, nt),
+        openHref: (h, nt) => live.current.openHref(h, nt),
       }),
     ],
     content: initial.body,
@@ -97,6 +99,13 @@ export function NoteEditor({ path, value, onChange, notes, linkExists, openLink,
 
   const editorRef = useRef<Editor | null>(null);
   editorRef.current = editor;
+
+  const onEditorRef = useRef(onEditor);
+  onEditorRef.current = onEditor;
+  useEffect(() => {
+    onEditorRef.current?.(editor);
+    return () => onEditorRef.current?.(null);
+  }, [editor]);
 
   // Redraw link decorations when the note list changes (missing ↔ existing).
   useEffect(() => {

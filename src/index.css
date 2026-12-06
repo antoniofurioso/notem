@@ -261,3 +261,5 @@ html.light {
 .notem-prose .callout-warning, .notem-prose .callout-caution, .notem-prose .callout-attention, .notem-prose .callout-question, .notem-prose .callout-help, .notem-prose .callout-faq { --c: 203 145 47 !important; }
 .notem-prose .callout-danger, .notem-prose .callout-error, .notem-prose .callout-bug, .notem-prose .callout-failure, .notem-prose .callout-fail { --c: 212 76 71 !important; }
 .notem-prose .callout-example, .notem-prose .callout-quote, .notem-prose .callout-cite, .notem-prose .callout-abstract, .notem-prose .callout-summary, .notem-prose .callout-tldr { --c: 144 101 176 !important; }
+
+.notem-prose h1, .notem-prose h2, .notem-prose h3, .notem-prose h4, .notem-prose h5, .notem-prose h6 { scroll-margin-top: 16px; }

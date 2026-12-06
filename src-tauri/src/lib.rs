@@ -194,6 +194,7 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         true,
         &[
             &item("new-note", "New Note", Some("CmdOrCtrl+N"))?,
+            &item("new-tab", "New Tab", Some("CmdOrCtrl+T"))?,
             &item("open-folder", "Open Folder…", Some("CmdOrCtrl+O"))?,
             &PredefinedMenuItem::separator(app)?,
             &item("quick-open", "Quick Open…", Some("CmdOrCtrl+P"))?,
@@ -201,7 +202,7 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             &PredefinedMenuItem::separator(app)?,
             &item("import-notion", "Import Notion export…", None)?,
             &PredefinedMenuItem::separator(app)?,
-            &PredefinedMenuItem::close_window(app, None)?,
+            &item("close-tab", "Close Tab", Some("CmdOrCtrl+W"))?,
         ],
     )?;
     let edit = Submenu::with_items(
@@ -224,7 +225,12 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         true,
         &[
             &item("toggle-sidebar", "Toggle Sidebar", Some("CmdOrCtrl+Backslash"))?,
+            &item("toggle-outline", "Outline", Some("CmdOrCtrl+Shift+O"))?,
             &item("source-mode", "Markdown Source", Some("CmdOrCtrl+Shift+M"))?,
+            &PredefinedMenuItem::separator(app)?,
+            &item("split-right", "Split Right", Some("CmdOrCtrl+Alt+Backslash"))?,
+            &item("next-tab", "Next Tab", Some("CmdOrCtrl+Shift+BracketRight"))?,
+            &item("prev-tab", "Previous Tab", Some("CmdOrCtrl+Shift+BracketLeft"))?,
             &PredefinedMenuItem::separator(app)?,
             &PredefinedMenuItem::fullscreen(app, None)?,
         ],

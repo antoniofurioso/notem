@@ -1,19 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { open as openDialog, message } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
-import { Settings as SettingsIcon, Code2, Search } from "lucide-react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import type { Editor } from "@tiptap/react";
+import { Settings as SettingsIcon, Code2, Search, Columns2, TableOfContents } from "lucide-react";
 import { Sidebar, SidebarActions } from "./sidebar/Sidebar";
-import { PlainEditor } from "./editor/PlainEditor";
-import { NoteEditor } from "./editor/NoteEditor";
 import { Settings } from "./components/Settings";
 import { ImportDialog, ImportState } from "./components/ImportDialog";
 import { QuickOpen } from "./search/QuickOpen";
 import { Jump, SearchPanel } from "./search/SearchPanel";
 import { Theme, applyTheme, loadTheme, saveTheme, store } from "./lib/settings";
-import { useNote, SaveStatus } from "./editor/useNote";
+import { SaveStatus, VAULT_CHANGED_EVENT, flushAllNotes } from "./editor/useNote";
 import { resolveHref, resolveWikilink } from "./editor/obsidian";
-import { openUrl } from "@tauri-apps/plugin-opener";
-import { api, TreeNode, baseName, flattenNotes, isWithin, noteTitle, parentDir } from "./lib/api";
+import { api, TreeNode, baseName, flattenNotes, noteTitle, parentDir } from "./lib/api";
+import * as L from "./workspace/layout";
+import { NotePane, LinkHandlers } from "./workspace/NotePane";
+import { TabBar } from "./workspace/TabBar";
+import { Outline } from "./workspace/Outline";
 
 const showError = (e: unknown) => message(String(e), { title: "Notem", kind: "error" });
 
@@ -24,13 +28,23 @@ export default function App() {
   const [tree, setTree] = useState<TreeNode | null>(null);
   const [booting, setBooting] = useState(true);
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [outlineOpen, setOutlineOpen] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
-  const note = useNote();
   const [theme, setThemeState] = useState<Theme>("system");
   const [panel, setPanel] = useState<Panel>(null);
-  const [sourceMode, setSourceMode] = useState(false);
-  const [jump, setJump] = useState<Jump | null>(null);
   const [importState, setImportState] = useState<ImportState | null>(null);
+
+  // Workspace: panes of tabs
+  const [layout, setLayout] = useState<L.Layout>(L.emptyLayout);
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
+  const [editors, setEditors] = useState<Record<string, Editor | null>>({});
+  const [statuses, setStatuses] = useState<Record<string, SaveStatus>>({});
+  const [sourcePanes, setSourcePanes] = useState<Set<string>>(new Set());
+  const [jump, setJump] = useState<{ pane: string; jump: Jump } | null>(null);
+
+  const focusedPane = layout.panes[layout.focused];
+  const currentPath = L.activePath(layout);
 
   useEffect(() => {
     applyTheme("system");
@@ -38,6 +52,9 @@ export default function App() {
       setThemeState(t);
       applyTheme(t);
     });
+    store()
+      .then((s) => s.get<boolean>("outlineOpen"))
+      .then((v) => setOutlineOpen(!!v));
   }, []);
 
   const setTheme = (t: Theme) => {
@@ -48,25 +65,34 @@ export default function App() {
 
   const refresh = useCallback(async () => {
     try {
-      setTree(await api.listTree());
+      const t = await api.listTree();
+      setTree(t);
+      return t;
     } catch (e) {
       console.error(e);
+      return null;
     }
   }, []);
 
   const loadFolder = useCallback(
     async (path: string) => {
-      await note.open(null);
+      await flushAllNotes();
+      setLayout(L.emptyLayout());
       const canonical = await api.openFolder(path);
       setRoot(canonical);
-      await refresh();
+      const t = await refresh();
       const s = await store();
       await s.set("lastFolder", canonical);
-      const last = await s.get<Record<string, string>>("lastNote");
-      const lastNote = last?.[canonical];
-      if (lastNote) note.open(lastNote).catch(() => {});
+      const exists = new Set(flattenNotes(t));
+      const saved = (await s.get<Record<string, unknown>>("layouts"))?.[canonical];
+      let l = L.restore(saved, (p) => exists.has(p));
+      if (!saved) {
+        const lastNote = (await s.get<Record<string, string>>("lastNote"))?.[canonical]; // pre-tabs setting
+        if (lastNote && exists.has(lastNote)) l = L.openPath(l, lastNote);
+      }
+      setLayout(l);
     },
-    [note.open, refresh],
+    [refresh],
   );
 
   const pickFolder = useCallback(async () => {
@@ -83,32 +109,38 @@ export default function App() {
     })();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Remember the last open note per folder.
+  // Remember open tabs per folder.
   useEffect(() => {
-    if (!root || !note.path) return;
-    (async () => {
+    if (!root) return;
+    const t = window.setTimeout(async () => {
       const s = await store();
-      const m = (await s.get<Record<string, string>>("lastNote")) ?? {};
-      m[root] = note.path!;
-      await s.set("lastNote", m);
-    })();
-  }, [root, note.path]);
+      const m = (await s.get<Record<string, unknown>>("layouts")) ?? {};
+      m[root] = L.serialize(layout);
+      await s.set("layouts", m);
+    }, 300);
+    return () => window.clearTimeout(t);
+  }, [root, layout]);
 
-  // File watcher: refresh the tree, and reload / flag the open note if it changed elsewhere.
-  const live = useRef({ notePath: note.path, root, externalChange: note.externalChange, refresh });
-  live.current = { notePath: note.path, root, externalChange: note.externalChange, refresh };
+  // Save everything before the window closes.
   useEffect(() => {
-    let timer: number | undefined;
-    const un = listen<string[]>("vault-changed", (e) => {
-      const { notePath, root: r } = live.current;
-      if (notePath && e.payload.some((p) => p === notePath || p === r)) live.current.externalChange();
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => live.current.refresh(), 100);
-    });
+    const un = getCurrentWindow().onCloseRequested(() => flushAllNotes());
     return () => {
       un.then((f) => f());
     };
   }, []);
+
+  // File watcher → open notes (via a window event) + sidebar tree.
+  useEffect(() => {
+    let timer: number | undefined;
+    const un = listen<string[]>("vault-changed", (e) => {
+      window.dispatchEvent(new CustomEvent(VAULT_CHANGED_EVENT, { detail: e.payload }));
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => refresh(), 100);
+    });
+    return () => {
+      un.then((f) => f());
+    };
+  }, [refresh]);
 
   const notes = useMemo(() => flattenNotes(tree), [tree]);
   const noteRefs = useMemo(() => {
@@ -117,61 +149,51 @@ export default function App() {
     return notes.map((p) => {
       const title = noteTitle(p);
       const rel = root ? p.slice(root.length + 1).replace(/\.md$/i, "") : title;
-      // like Obsidian: shortest unique link text
-      return { title, rel: count.get(title.toLowerCase()) === 1 ? title : rel };
+      return { title, rel: count.get(title.toLowerCase()) === 1 ? title : rel }; // shortest unique link text
     });
   }, [notes, root]);
 
-  const openNote = useCallback(
-    (p: string, j: Jump | null = null) => {
-      setJump(j);
-      return note.open(p).catch(showError);
-    },
-    [note.open],
-  );
+  const open = useCallback((p: string, mode: L.OpenMode = "replace") => {
+    setJump(null);
+    setLayout((l) => L.openPath(l, p, mode));
+  }, []);
 
-  const linkExists = useCallback(
-    (target: string) => !!root && !!note.path && resolveWikilink(target, notes, note.path, root) !== null,
-    [notes, note.path, root],
-  );
-
-  const openLink = useCallback(
-    async (target: string) => {
-      if (!root || !note.path) return;
-      const hit = resolveWikilink(target, notes, note.path, root);
-      if (hit) return openNote(hit);
-      // missing note: create it (like Obsidian), next to the current note
-      try {
-        const name = baseName(target.replace(/\.md$/i, "")) || "Untitled";
-        const p = await api.createNote(parentDir(note.path), name);
-        await refresh();
-        await openNote(p);
-      } catch (e) {
-        showError(e);
-      }
-    },
-    [notes, note.path, root, openNote, refresh],
-  );
-
-  const openHref = useCallback(
-    (href: string) => {
-      if (!root || !note.path) return;
-      const t = resolveHref(href, note.path, root, notes);
-      if (!t) return;
-      if (t.kind === "web") openUrl(t.url).catch(showError);
-      else if (t.kind === "note") openNote(t.path);
-      else showError(`"${t.path.slice(root.length + 1)}" isn't a note in this folder.`);
-    },
-    [notes, note.path, root, openNote],
+  const links: LinkHandlers = useMemo(
+    () => ({
+      notes: noteRefs,
+      linkExists: (target, from) => !!root && resolveWikilink(target, notes, from, root) !== null,
+      openLink: async (target, from, newTab) => {
+        if (!root) return;
+        const hit = resolveWikilink(target, notes, from, root);
+        if (hit) return open(hit, newTab ? "tab" : "replace");
+        try {
+          // missing note: create it (like Obsidian), next to the current note
+          const p = await api.createNote(parentDir(from), baseName(target.replace(/\.md$/i, "")) || "Untitled");
+          await refresh();
+          open(p, newTab ? "tab" : "replace");
+        } catch (e) {
+          showError(e);
+        }
+      },
+      openHref: (href, from, newTab) => {
+        if (!root) return;
+        const t = resolveHref(href, from, root, notes);
+        if (!t) return;
+        if (t.kind === "web") openUrl(t.url).catch(showError);
+        else if (t.kind === "note") open(t.path, newTab ? "tab" : "replace");
+        else showError(`"${t.path.slice(root.length + 1)}" isn't a note in this folder.`);
+      },
+    }),
+    [noteRefs, notes, root, open, refresh],
   );
 
   const actions: SidebarActions = {
-    open: (p) => openNote(p),
+    open: (p, mode) => open(p, mode),
     newNote: async (dir) => {
       try {
         const p = await api.createNote(dir);
         await refresh();
-        await openNote(p);
+        open(p, currentPath ? "tab" : "replace");
         setRenaming(p);
       } catch (e) {
         showError(e);
@@ -188,9 +210,9 @@ export default function App() {
     },
     rename: async (path, newName) => {
       try {
-        await note.flush();
+        await flushAllNotes();
         const to = await api.rename(path, newName);
-        note.relocated(path, to);
+        setLayout((l) => L.relocate(l, path, to));
       } catch (e) {
         showError(e);
       }
@@ -198,9 +220,9 @@ export default function App() {
     },
     move: async (path, destDir) => {
       try {
-        await note.flush();
+        await flushAllNotes();
         const to = await api.movePath(path, destDir);
-        note.relocated(path, to);
+        setLayout((l) => L.relocate(l, path, to));
       } catch (e) {
         showError(e);
       }
@@ -208,9 +230,9 @@ export default function App() {
     },
     trash: async (path) => {
       try {
-        await note.flush();
+        await flushAllNotes();
         await api.trash(path);
-        if (note.path && isWithin(note.path, path)) await note.open(null);
+        setLayout((l) => L.removeWithin(l, path));
       } catch (e) {
         showError(e);
       }
@@ -225,9 +247,7 @@ export default function App() {
     const dest = await openDialog({ title: "Import into which folder?", directory: true, defaultPath: root });
     if (typeof dest !== "string") return;
     setImportState({ phase: "running", done: 0, total: 0 });
-    const un = await listen<{ done: number; total: number }>("import-progress", (e) =>
-      setImportState({ phase: "running", ...e.payload }),
-    );
+    const un = await listen<{ done: number; total: number }>("import-progress", (e) => setImportState({ phase: "running", ...e.payload }));
     try {
       const summary = await api.importNotion(zip, dest);
       setImportState({ phase: "done", summary, root });
@@ -240,8 +260,24 @@ export default function App() {
     }
   };
 
+  const toggleOutline = () =>
+    setOutlineOpen((v) => {
+      store().then((s) => s.set("outlineOpen", !v));
+      return !v;
+    });
+
+  const toggleSource = () =>
+    setSourcePanes((s) => {
+      const n = new Set(s);
+      const id = layoutRef.current.panes[layoutRef.current.focused]?.id;
+      if (!id) return s;
+      n.has(id) ? n.delete(id) : n.add(id);
+      return n;
+    });
+
   /** Menu bar items and keyboard shortcuts both land here. */
   const runCommand = (id: string) => {
+    const l = layoutRef.current;
     switch (id) {
       case "settings":
         return setPanel((p) => (p === "settings" ? null : "settings"));
@@ -250,11 +286,23 @@ export default function App() {
       case "search":
         return root && setPanel((p) => (p === "search" ? null : "search"));
       case "source-mode":
-        return setSourceMode((v) => !v);
+        return toggleSource();
       case "toggle-sidebar":
         return setSidebarOpen((v) => !v);
+      case "toggle-outline":
+        return toggleOutline();
       case "new-note":
-        return root && actions.newNote(note.path ? parentDir(note.path) : root);
+        return root && actions.newNote(currentPath ? parentDir(currentPath) : root);
+      case "new-tab":
+        return setLayout(L.newTab);
+      case "close-tab":
+        return l.panes[l.focused] && setLayout(L.closeTab(l, l.focused, l.panes[l.focused].active));
+      case "next-tab":
+        return setLayout((x) => L.cycleTab(x, 1));
+      case "prev-tab":
+        return setLayout((x) => L.cycleTab(x, -1));
+      case "split-right":
+        return setLayout(L.splitRight);
       case "open-folder":
         return pickFolder();
       case "import-notion":
@@ -271,31 +319,57 @@ export default function App() {
     };
   }, []);
 
-  // Keyboard fallback (the native menu normally handles these accelerators first).
+  // Keyboard fallback (the native menu normally handles these accelerators first) + ⌘1…9.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.key === "Tab") {
+        e.preventDefault();
+        return runRef.current(e.shiftKey ? "prev-tab" : "next-tab");
+      }
       if (!e.metaKey) return;
       const k = e.key.toLowerCase();
+      if (/^[1-9]$/.test(e.key) && !e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        const l = layoutRef.current;
+        const n = l.panes[l.focused]?.tabs.length ?? 0;
+        return setLayout(L.activateTab(l, l.focused, e.key === "9" ? n - 1 : Number(e.key) - 1));
+      }
       const id =
         k === "," ? "settings"
         : k === "p" && !e.shiftKey ? "quick-open"
         : k === "f" && e.shiftKey ? "search"
         : k === "m" && e.shiftKey ? "source-mode"
+        : k === "o" && e.shiftKey ? "toggle-outline"
+        : e.key === "\\" && e.altKey ? "split-right"
         : e.key === "\\" ? "toggle-sidebar"
         : k === "n" && !e.shiftKey ? "new-note"
-        : k === "o" && !e.shiftKey ? "open-folder"
+        : k === "t" && !e.shiftKey ? "new-tab"
+        : k === "w" && !e.shiftKey ? "close-tab"
+        : k === "o" ? "open-folder"
+        : e.key === "}" || (e.key === "]" && e.shiftKey) ? "next-tab"
+        : e.key === "{" || (e.key === "[" && e.shiftKey) ? "prev-tab"
         : null;
       if (id) {
         e.preventDefault();
         runRef.current(id);
       } else if (k === "s") {
         e.preventDefault();
-        note.flush();
+        flushAllNotes();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [note.flush]);
+  }, []);
+
+  const onEditorFor = useMemo(() => {
+    const cache: Record<string, (e: Editor | null) => void> = {};
+    return (paneId: string) =>
+      (cache[paneId] ??= (e) => setEditors((m) => (m[paneId] === e ? m : { ...m, [paneId]: e })));
+  }, []);
+  const onStatusFor = useMemo(() => {
+    const cache: Record<string, (s: SaveStatus) => void> = {};
+    return (paneId: string) => (cache[paneId] ??= (s) => setStatuses((m) => (m[paneId] === s ? m : { ...m, [paneId]: s })));
+  }, []);
 
   if (booting) return <div className="h-full bg-white dark:bg-neutral-900" />;
 
@@ -315,13 +389,39 @@ export default function App() {
     );
   }
 
-  const iconBtn = "rounded-md p-1.5 hover:bg-black/[.05] dark:hover:bg-white/[.08]";
+  const iconBtn = (on = false) =>
+    `rounded-md p-1.5 hover:bg-black/[.05] dark:hover:bg-white/[.08] ${on ? "text-blue-500" : ""}`;
+  const focusedStatus = focusedPane ? statuses[focusedPane.id] : undefined;
+  const toolbar = (
+    <>
+      {typeof focusedStatus === "object" && (
+        <span className="max-w-[200px] truncate text-[12px] text-red-500" title={focusedStatus.error}>
+          Save failed — {focusedStatus.error}
+        </span>
+      )}
+      <button title="Search in all notes (⌘⇧F)" onClick={() => setPanel("search")} className={iconBtn()}>
+        <Search size={16} strokeWidth={1.75} />
+      </button>
+      <button title="Split right (⌘⌥\)" onClick={() => runCommand("split-right")} className={iconBtn(layout.panes.length > 1)}>
+        <Columns2 size={16} strokeWidth={1.75} />
+      </button>
+      <button title="Markdown source (⌘⇧M)" onClick={toggleSource} className={iconBtn(!!focusedPane && sourcePanes.has(focusedPane.id))}>
+        <Code2 size={16} strokeWidth={1.75} />
+      </button>
+      <button title="Outline (⌘⇧O)" onClick={toggleOutline} className={iconBtn(outlineOpen)}>
+        <TableOfContents size={16} strokeWidth={1.75} />
+      </button>
+      <button title="Settings (⌘,)" onClick={() => setPanel("settings")} className={iconBtn()}>
+        <SettingsIcon size={16} strokeWidth={1.75} />
+      </button>
+    </>
+  );
 
   return (
-    <div className="flex h-full bg-white text-neutral-800 dark:bg-neutral-900 dark:text-neutral-100">
+    <div className="flex h-full bg-neutral-100 text-neutral-800 dark:bg-neutral-950 dark:text-neutral-100">
       {sidebarOpen && (
-        <aside className="flex w-64 shrink-0 flex-col border-r border-black/[.06] bg-neutral-50 dark:border-white/[.06] dark:bg-neutral-950/40">
-          <div data-tauri-drag-region className="h-12 shrink-0" />
+        <aside className="flex w-64 shrink-0 flex-col border-r border-black/[.06] bg-neutral-50 dark:border-white/[.06] dark:bg-neutral-950">
+          <div data-tauri-drag-region className="h-11 shrink-0" />
           <button
             onClick={() => setPanel("quick-open")}
             className="mx-3 mb-2 flex items-center gap-2 rounded-md border border-black/[.06] bg-white px-2.5 py-1.5 text-left text-[13px] text-neutral-400 hover:text-neutral-600 dark:border-white/[.06] dark:bg-white/[.04] dark:hover:text-neutral-300"
@@ -331,91 +431,67 @@ export default function App() {
             <span className="text-[11px]">⌘P</span>
           </button>
           <div className="min-h-0 flex-1">
-            <Sidebar tree={tree} activePath={note.path} renaming={renaming} setRenaming={setRenaming} actions={actions} />
+            <Sidebar tree={tree} activePath={currentPath} renaming={renaming} setRenaming={setRenaming} actions={actions} />
           </div>
         </aside>
       )}
-      <main className="flex min-w-0 flex-1 flex-col">
-        <header
-          data-tauri-drag-region
-          className={`flex h-12 shrink-0 items-center justify-between gap-3 pr-4 text-[13px] text-neutral-500 ${sidebarOpen ? "pl-4" : "pl-24"}`}
-        >
-          <span data-tauri-drag-region className="truncate">
-            {note.path ? noteTitle(note.path) : ""}
-          </span>
-          <div className="flex shrink-0 items-center gap-1">
-            <StatusDot status={note.status} />
-            <button title="Search in all notes (⌘⇧F)" onClick={() => setPanel("search")} className={iconBtn}>
-              <Search size={16} strokeWidth={1.75} />
-            </button>
-            {note.path && (
-              <button
-                title="Markdown source (⌘⇧M)"
-                onClick={() => setSourceMode((v) => !v)}
-                className={`${iconBtn} ${sourceMode ? "text-blue-500" : ""}`}
-              >
-                <Code2 size={16} strokeWidth={1.75} />
-              </button>
-            )}
-            <button title="Settings (⌘,)" onClick={() => setPanel("settings")} className={iconBtn}>
-              <SettingsIcon size={16} strokeWidth={1.75} />
-            </button>
-          </div>
-        </header>
-        {note.conflict && (
-          <div className="mx-auto mb-2 flex w-full max-w-[720px] items-center gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[13px]">
-            <span className="flex-1">
-              {note.conflict.kind === "changed"
-                ? "This note was changed by another app while you had unsaved edits."
-                : "This note was moved or deleted outside Notem."}
-            </span>
-            {note.conflict.kind === "changed" ? (
-              <>
-                <button onClick={note.takeDiskVersion} className="rounded-md px-2 py-1 hover:bg-black/[.06] dark:hover:bg-white/[.08]">
-                  Load theirs
-                </button>
-                <button onClick={note.keepMine} className="rounded-md bg-amber-600 px-2 py-1 text-white">
-                  Keep mine
-                </button>
-              </>
-            ) : (
-              <>
-                <button onClick={() => note.open(null)} className="rounded-md px-2 py-1 hover:bg-black/[.06] dark:hover:bg-white/[.08]">
-                  Close
-                </button>
-                <button onClick={note.keepMine} className="rounded-md bg-amber-600 px-2 py-1 text-white">
-                  Save it again
-                </button>
-              </>
-            )}
-          </div>
-        )}
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          {note.path ? (
-            sourceMode ? (
-              <div className="mx-auto h-full max-w-[720px] px-12 pb-8">
-                <PlainEditor key={note.version} path={note.path} value={note.content} onChange={note.change} />
-              </div>
-            ) : (
-              <div className="mx-auto max-w-[720px] px-12 pt-6">
-                <NoteEditor
-                  key={`${note.path}:${note.version}`}
-                  path={note.path}
-                  value={note.content}
-                  onChange={note.change}
-                  notes={noteRefs}
-                  linkExists={linkExists}
-                  openLink={openLink}
-                  openHref={openHref}
-                  jumpTo={jump}
+
+      {layout.panes.map((pane, pi) => {
+        const path = pane.tabs[pane.active] || null;
+        const isFocused = pi === layout.focused;
+        const last = pi === layout.panes.length - 1;
+        const st = statuses[pane.id];
+        return (
+          <section
+            key={pane.id}
+            onMouseDownCapture={() => layout.focused !== pi && setLayout((l) => L.focusPane(l, pi))}
+            className={`flex min-w-0 flex-1 flex-col ${pi > 0 ? "border-l border-black/[.08] dark:border-white/[.08]" : ""}`}
+          >
+            <TabBar
+              pane={pane}
+              focused={isFocused}
+              dirty={st === "dirty" || st === "saving"}
+              leftInset={!sidebarOpen && pi === 0}
+              onActivate={(t) => setLayout((l) => L.activateTab(l, pi, t))}
+              onClose={(t) => setLayout((l) => L.closeTab(l, pi, t))}
+              onNewTab={() => setLayout((l) => L.newTab(L.focusPane(l, pi)))}
+              right={last ? toolbar : undefined}
+            />
+            <div data-pane-scroll className="min-h-0 flex-1 overflow-y-auto bg-white dark:bg-neutral-900">
+              {path ? (
+                <NotePane
+                  key={path}
+                  path={path}
+                  sourceMode={sourcePanes.has(pane.id)}
+                  jump={jump && jump.pane === pane.id ? jump.jump : null}
+                  links={links}
+                  onEditor={onEditorFor(pane.id)}
+                  onStatus={onStatusFor(pane.id)}
                 />
-              </div>
-            )
-          ) : (
-            <div className="flex h-full items-center justify-center text-sm text-neutral-400">Select a note or press ⌘N</div>
-          )}
-        </div>
-      </main>
+              ) : (
+                <div className="flex h-full flex-col items-center justify-center gap-2 text-sm text-neutral-400">
+                  <button onClick={() => setPanel("quick-open")} className="hover:text-neutral-600 dark:hover:text-neutral-300">
+                    Open a note <span className="text-[12px]">⌘P</span>
+                  </button>
+                  <button onClick={() => runCommand("new-note")} className="hover:text-neutral-600 dark:hover:text-neutral-300">
+                    Create a note <span className="text-[12px]">⌘N</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </section>
+        );
+      })}
+
+      {outlineOpen && (
+        <aside className="flex w-56 shrink-0 flex-col border-l border-black/[.06] bg-neutral-50 dark:border-white/[.06] dark:bg-neutral-950">
+          <div data-tauri-drag-region className="h-11 shrink-0" />
+          <div className="min-h-0 flex-1">
+            <Outline editor={focusedPane && currentPath && !sourcePanes.has(focusedPane.id) ? editors[focusedPane.id] ?? null : null} />
+          </div>
+        </aside>
+      )}
+
       {panel === "settings" && (
         <Settings
           theme={theme}
@@ -434,7 +510,7 @@ export default function App() {
           root={root}
           onOpen={(p) => {
             setPanel(null);
-            openNote(p);
+            open(p);
           }}
           onClose={() => setPanel(null)}
         />
@@ -444,8 +520,15 @@ export default function App() {
           root={root}
           onOpen={(p, j) => {
             setPanel(null);
-            setSourceMode(false);
-            openNote(p, j);
+            const l = L.openPath(layoutRef.current, p);
+            const paneId = l.panes[l.focused].id;
+            setSourcePanes((s) => {
+              const n = new Set(s);
+              n.delete(paneId);
+              return n;
+            });
+            setJump({ pane: paneId, jump: j });
+            setLayout(l);
           }}
           onClose={() => setPanel(null)}
         />
@@ -453,14 +536,4 @@ export default function App() {
       {importState && <ImportDialog state={importState} onClose={() => setImportState(null)} />}
     </div>
   );
-}
-
-function StatusDot({ status }: { status: SaveStatus }) {
-  if (typeof status === "object")
-    return (
-      <span className="truncate text-red-500" title={status.error}>
-        Save failed — {status.error}
-      </span>
-    );
-  return <span className="shrink-0 text-neutral-400">{status === "saved" ? "" : "Saving…"}</span>;
 }

@@ -11,10 +11,10 @@ export const CALLOUT_RE = /^\[!([A-Za-z-]+)\][+-]?/;
 export type WikiOptions = {
   /** Does a note with this link target exist? */
   exists: (target: string) => boolean;
-  /** Open (or create) the note for a link target. */
-  open: (target: string) => void;
+  /** Open (or create) the note for a link target; `newTab` on ⌘-click. */
+  open: (target: string, newTab: boolean) => void;
   /** A normal Markdown link `[text](href)` was clicked. */
-  openHref: (href: string) => void;
+  openHref: (href: string, newTab: boolean) => void;
 };
 
 function decorate(doc: PMNode, selFrom: number, selTo: number, exists: WikiOptions["exists"]) {
@@ -90,13 +90,13 @@ export const ObsidianSyntax = Extension.create<WikiOptions>({
               const wiki = target.closest?.(".wikilink") as HTMLElement | null;
               if (wiki) {
                 event.preventDefault();
-                opts.open(wiki.dataset.target ?? "");
+                opts.open(wiki.dataset.target ?? "", event.metaKey);
                 return true;
               }
               const a = target.closest?.("a[href]") as HTMLAnchorElement | null;
               if (a) {
                 event.preventDefault();
-                opts.openHref(a.getAttribute("href") ?? "");
+                opts.openHref(a.getAttribute("href") ?? "", event.metaKey);
                 return true;
               }
               return false;
