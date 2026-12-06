@@ -179,30 +179,49 @@ html.light {
 
 .notem-prose ::selection { background: rgb(35 131 226 / 0.25); }
 
-/* Tables (GFM) */
+/* Tables (GFM) — Notion-database look; wide tables scroll sideways */
+.notem-prose .tableWrapper {
+  overflow-x: auto;
+  margin: 10px 0 14px;
+  padding-bottom: 4px;
+}
 .notem-prose table {
   border-collapse: collapse;
-  table-layout: fixed;
-  width: 100%;
-  margin: 10px 0;
-  overflow: hidden;
+  table-layout: auto;
+  width: max-content;
+  min-width: 100%;
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
 }
 .notem-prose th,
 .notem-prose td {
-  border: 1px solid rgb(55 53 47 / 0.16);
-  padding: 6px 9px;
+  border: 1px solid rgb(55 53 47 / 0.09);
+  padding: 6px 10px;
   vertical-align: top;
   position: relative;
-  min-width: 60px;
+  min-width: 110px;
+  max-width: 360px;
+  overflow-wrap: anywhere;
 }
+.notem-prose tr > :first-child { border-left: none; }
+.notem-prose tr > :last-child { border-right: none; }
 .dark .notem-prose th,
-.dark .notem-prose td { border-color: rgb(255 255 255 / 0.14); }
+.dark .notem-prose td { border-color: rgb(255 255 255 / 0.09); }
 .notem-prose th {
-  font-weight: 600;
+  font-weight: 500;
+  font-size: 13px;
   text-align: left;
-  background: rgb(247 246 243);
+  color: rgb(55 53 47 / 0.65);
+  background: transparent;
+  white-space: nowrap;
 }
-.dark .notem-prose th { background: rgb(255 255 255 / 0.04); }
+.dark .notem-prose th { color: rgb(255 255 255 / 0.5); }
+.notem-prose tbody tr:hover td { background: rgb(55 53 47 / 0.025); }
+.dark .notem-prose tbody tr:hover td { background: rgb(255 255 255 / 0.025); }
+.notem-prose td:first-child { font-weight: 500; }
+.notem-prose td:first-child a { text-decoration: none; border-bottom: 1px solid rgb(55 53 47 / 0.2); }
+.dark .notem-prose td:first-child a { border-bottom-color: rgb(255 255 255 / 0.2); }
 .notem-prose th p,
 .notem-prose td p { padding: 0; min-height: 1.4em; }
 .notem-prose .selectedCell::after {
@@ -212,7 +231,6 @@ html.light {
   background: rgb(35 131 226 / 0.14);
   pointer-events: none;
 }
-.notem-prose .tableWrapper { overflow-x: auto; }
 
 /* Images */
 .notem-prose img {

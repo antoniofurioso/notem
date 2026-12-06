@@ -128,8 +128,45 @@ fn relative(from_dir: &str, to: &str) -> String {
 
 // ---------- markdown transforms ----------
 
+/// Old export path → new path, with fallbacks for Notion's quirks.
+pub struct Lookup<'a> {
+    map: &'a HashMap<String, String>,
+    ids: &'a HashMap<String, String>,
+}
+
+impl Lookup<'_> {
+    /// Resolve `target` (percent-decoded, relative to the old directory `old_dir`).
+    fn resolve(&self, old_dir: &str, target: &str) -> Option<String> {
+        let joined = normalize(old_dir.split('/').chain(target.split('/')).map(str::to_string))?;
+        if let Some(n) = self.map.get(&joined) {
+            return Some(n.clone());
+        }
+        // links to a database *view* point at `View <id>.md`, but only `<id>.csv` exists
+        if let Some(stem) = joined.strip_suffix(".md") {
+            for alt in [format!("{stem}.csv"), format!("{stem}_all.csv")] {
+                if let Some(n) = self.map.get(&alt) {
+                    return Some(n.clone());
+                }
+            }
+        }
+        // last resort: the Notion ID in the file name
+        let base = joined.rsplit('/').next()?;
+        let stem = base.rsplit_once('.').map(|(s, _)| s).unwrap_or(base);
+        let stem = stem.strip_suffix("_all").unwrap_or(stem);
+        (stem.len() >= 32 && stem.is_char_boundary(stem.len() - 32))
+            .then(|| &stem[stem.len() - 32..])
+            .filter(|id| is_hex32(id))
+            .and_then(|id| self.ids.get(id).cloned())
+    }
+}
+
+fn is_external(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    url.is_empty() || url.starts_with('#') || lower.contains("://") || lower.starts_with("mailto:") || lower.starts_with("data:")
+}
+
 /// Rewrite `](target)` link targets that point at files in the export.
-fn rewrite_links(md: &str, old_path: &str, new_path: &str, map: &HashMap<String, String>, warnings: &mut Vec<String>) -> String {
+fn rewrite_links(md: &str, old_path: &str, new_path: &str, lookup: &Lookup, warnings: &mut Vec<String>) -> String {
     let mut out = String::with_capacity(md.len());
     let mut rest = md;
     while let Some(i) = rest.find("](") {
@@ -152,14 +189,14 @@ fn rewrite_links(md: &str, old_path: &str, new_path: &str, map: &HashMap<String,
         }
         let Some(end) = end else { continue };
         let target = &rest[..end];
-        out.push_str(&rewrite_target(target, old_path, new_path, map, warnings));
+        out.push_str(&rewrite_target(target, old_path, new_path, lookup, warnings));
         rest = &rest[end..];
     }
     out.push_str(rest);
     out
 }
 
-fn rewrite_target(target: &str, old_path: &str, new_path: &str, map: &HashMap<String, String>, warnings: &mut Vec<String>) -> String {
+fn rewrite_target(target: &str, old_path: &str, new_path: &str, lookup: &Lookup, warnings: &mut Vec<String>) -> String {
     let t = target.trim();
     // keep `(url "title")` titles
     let (url, title) = match t.find(" \"") {
@@ -167,8 +204,7 @@ fn rewrite_target(target: &str, old_path: &str, new_path: &str, map: &HashMap<St
         _ => (t, ""),
     };
     let url = url.trim_start_matches('<').trim_end_matches('>');
-    let lower = url.to_ascii_lowercase();
-    if url.is_empty() || url.starts_with('#') || lower.contains("://") || lower.starts_with("mailto:") || lower.starts_with("data:") {
+    if is_external(url) {
         return target.to_string();
     }
     let (path_part, frag) = match url.find('#') {
@@ -176,19 +212,49 @@ fn rewrite_target(target: &str, old_path: &str, new_path: &str, map: &HashMap<St
         None => (url, ""),
     };
     let decoded = percent_decode(path_part);
-    let joined = normalize(
-        dir_of(old_path)
-            .split('/')
-            .chain(decoded.split('/'))
-            .map(str::to_string),
-    );
-    match joined.and_then(|j| map.get(&j)) {
-        Some(new_target) => format!("{}{}{}", encode_link(&relative(dir_of(new_path), new_target)), frag, title),
+    match lookup.resolve(dir_of(old_path), &decoded) {
+        Some(new_target) => format!("{}{}{}", encode_link(&relative(dir_of(new_path), &new_target)), frag, title),
         None => {
             warnings.push(format!("Unresolved link in \"{new_path}\": {decoded}"));
             target.to_string()
         }
     }
+}
+
+const PLACEHOLDER: &str = "\u{1}NOTEM-TABLE-";
+fn placeholder(i: usize) -> String {
+    format!("{PLACEHOLDER}{i}\u{1}")
+}
+
+/// Notion's inline database = a line that is only a link to a CSV. Keep the link
+/// (bolded) and leave a placeholder below it for the table. Returns the CSVs in order.
+fn mark_inline_databases(md: &str, old_path: &str, csv_alias: &HashMap<String, String>) -> (String, Vec<String>) {
+    let mut out = Vec::new();
+    let mut found = Vec::new();
+    let mut fence = false;
+    for line in md.split('\n') {
+        let t = line.trim();
+        if t.starts_with("```") {
+            fence = !fence;
+        }
+        let parsed = (!fence && t.starts_with('[') && t.ends_with(')'))
+            .then(|| t.find("](").map(|i| (&t[1..i], &t[i + 2..t.len() - 1])))
+            .flatten();
+        let csv = parsed.and_then(|(_, target)| {
+            let joined = normalize(dir_of(old_path).split('/').chain(percent_decode(target).split('/')).map(str::to_string))?;
+            csv_alias.get(&joined).cloned()
+        });
+        match (parsed, csv) {
+            (Some((text, target)), Some(csv)) => {
+                out.push(format!("**[{text}]({target})**"));
+                out.push(String::new());
+                out.push(placeholder(found.len()));
+                found.push(csv);
+            }
+            _ => out.push(line.to_string()),
+        }
+    }
+    (out.join("\n"), found)
 }
 
 /// `<aside> … </aside>` (Notion callout) → `> [!note]` callout. Other HTML is kept.
@@ -290,14 +356,23 @@ fn yaml_str(s: &str) -> String {
     }
 }
 
-fn frontmatter(header: &[String], row: &[String]) -> String {
+fn frontmatter(header: &[String], row: &[String], checks: &[bool]) -> String {
     let mut s = String::from("---\n");
-    for (k, v) in header.iter().zip(row) {
+    for (c, (k, v)) in header.iter().zip(row).enumerate() {
         let k = k.trim();
         if k.is_empty() {
             continue;
         }
-        s.push_str(&format!("{}: {}\n", yaml_str(k), if v.is_empty() { "\"\"".into() } else { yaml_str(v) }));
+        let value = if checks.get(c).copied().unwrap_or(false) {
+            (v.trim() == "Yes").to_string()
+        } else if v.is_empty() {
+            "\"\"".into()
+        } else if let Some(rels) = parse_relations(v) {
+            yaml_str(&rels.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", "))
+        } else {
+            yaml_str(v)
+        };
+        s.push_str(&format!("{}: {value}\n", yaml_str(k)));
     }
     s.push_str("---\n");
     s
@@ -308,55 +383,83 @@ pub struct Table {
     title: String,
     header: Vec<String>,
     rows: Vec<(Vec<String>, Option<String>)>,
+    /// old directory of the CSV (relation paths are relative to it)
+    csv_dir: String,
+}
+
+/// Notion relation cell: `Name (Path%20id.md), Other (…)`. None if the cell isn't one.
+pub fn parse_relations(cell: &str) -> Option<Vec<(String, String)>> {
+    let mut out = Vec::new();
+    let mut rest = cell.trim();
+    while !rest.is_empty() {
+        let end = rest.find(".md)")?;
+        let open = rest[..end].rfind(" (")?;
+        let name = rest[..open].trim().trim_start_matches(',').trim().to_string();
+        out.push((name, rest[open + 2..end + 3].to_string()));
+        rest = rest[end + 4..].trim_start().trim_start_matches(',').trim_start();
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// Columns whose values are all Yes/No (Notion checkboxes).
+fn checkbox_cols(header: &[String], rows: &[Vec<String>]) -> Vec<bool> {
+    (0..header.len())
+        .map(|c| {
+            let vals: Vec<&str> = rows.iter().filter_map(|r| r.get(c)).map(|v| v.trim()).filter(|v| !v.is_empty()).collect();
+            !vals.is_empty() && vals.iter().all(|v| *v == "Yes" || *v == "No")
+        })
+        .collect()
+}
+
+fn link_label(s: &str) -> String {
+    cell(s).replace('[', "\\[").replace(']', "\\]")
 }
 
 impl Table {
-    /// GFM table; row-page links are relative to `from_dir`.
-    fn render(&self, from_dir: &str) -> String {
+    /// GFM table; links are relative to `from_dir`.
+    fn render(&self, from_dir: &str, lookup: &Lookup) -> String {
         if self.header.is_empty() {
             return String::new();
         }
+        let raw: Vec<Vec<String>> = self.rows.iter().map(|(r, _)| r.clone()).collect();
+        let checks = checkbox_cols(&self.header, &raw);
         let mut t = format!("| {} |\n", self.header.iter().map(|h| cell(h)).collect::<Vec<_>>().join(" | "));
         t.push_str(&format!("|{}\n", " --- |".repeat(self.header.len())));
         for (r, page) in &self.rows {
-            let mut cells: Vec<String> = r.iter().map(|c| cell(c)).collect();
-            if let Some(p) = page {
-                let label = cells[0].replace('[', "\\[").replace(']', "\\]");
-                cells[0] = format!("[{label}]({})", encode_link(&relative(from_dir, p)));
-            }
+            let cells: Vec<String> = r
+                .iter()
+                .enumerate()
+                .map(|(c, v)| {
+                    if c == 0 {
+                        return match page {
+                            Some(p) => format!("[{}]({})", link_label(v), encode_link(&relative(from_dir, p))),
+                            None => cell(v),
+                        };
+                    }
+                    if checks[c] {
+                        return match v.trim() {
+                            "Yes" => "☑".into(),
+                            "No" => "☐".into(),
+                            _ => String::new(),
+                        };
+                    }
+                    match parse_relations(v) {
+                        Some(rels) => rels
+                            .iter()
+                            .map(|(name, target)| match lookup.resolve(&self.csv_dir, &percent_decode(target)) {
+                                Some(p) => format!("[{}]({})", link_label(name), encode_link(&relative(from_dir, &p))),
+                                None => cell(name),
+                            })
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                        None => cell(v),
+                    }
+                })
+                .collect();
             t.push_str(&format!("| {} |\n", cells.join(" | ")));
         }
         t
     }
-}
-
-/// Where a page has a line that is only a link to a database (Notion's inline
-/// database), show the table right there, under a bold link to the full database note.
-fn embed_tables(md: &str, new_path: &str, by_new_md: &HashMap<String, &Table>) -> String {
-    let mut out = Vec::new();
-    let mut fence = false;
-    for line in md.split('\n') {
-        let t = line.trim();
-        if t.starts_with("```") {
-            fence = !fence;
-        }
-        let parsed = (!fence && t.starts_with('[') && t.ends_with(')'))
-            .then(|| t.find("](").map(|i| (&t[1..i], &t[i + 2..t.len() - 1])))
-            .flatten();
-        let table = parsed.and_then(|(_, target)| {
-            let joined = normalize(dir_of(new_path).split('/').chain(percent_decode(target).split('/')).map(str::to_string))?;
-            by_new_md.get(&joined).filter(|tb| !tb.header.is_empty())
-        });
-        match (parsed, table) {
-            (Some((text, target)), Some(tb)) => {
-                out.push(format!("**[{text}]({target})**"));
-                out.push(String::new());
-                out.push(tb.render(dir_of(new_path)).trim_end().to_string());
-            }
-            _ => out.push(line.to_string()),
-        }
-    }
-    out.join("\n")
 }
 
 // ---------- dates (no chrono) ----------
@@ -391,8 +494,8 @@ fn read_entries(bytes: Vec<u8>, out: &mut Vec<(String, Vec<u8>)>, depth: u8) -> 
         }
         let mut data = Vec::with_capacity(f.size() as usize);
         f.read_to_end(&mut data).map_err(|e| e.to_string())?;
-        if name.to_ascii_lowercase().ends_with(".zip") && depth < 2 {
-            // Notion splits big exports into nested Part-N.zip files
+        if name.to_ascii_lowercase().ends_with(".zip") && depth < 2 && !name.contains('/') {
+            // Notion splits big exports into Part-N.zip files at the root; zips inside pages are attachments
             read_entries(data, out, depth + 1)?;
         } else {
             out.push((name, data));
@@ -410,15 +513,17 @@ pub fn import_notion(zip_path: &Path, dest_dir: &Path, mut progress: impl FnMut(
     if entries.is_empty() {
         return Err("The zip is empty.".into());
     }
-    entries.sort_by(|a, b| a.0.cmp(&b.0));
-
-    // Drop a single wrapping folder like `Export-<uuid>/`.
-    let first_top = entries[0].0.split('/').next().unwrap_or("").to_string();
-    if entries.iter().all(|(n, _)| n.contains('/') && n.split('/').next() == Some(&first_top)) && first_top.starts_with("Export-") {
-        for e in entries.iter_mut() {
-            e.0 = e.0[first_top.len() + 1..].to_string();
+    // Drop Notion's wrapping `Export-<uuid>/` folder.
+    for e in entries.iter_mut() {
+        if let Some((top, rest)) = e.0.split_once('/') {
+            if top.starts_with("Export-") && !rest.is_empty() {
+                e.0 = rest.to_string();
+            }
         }
     }
+    // Multi-part exports repeat shared files: keep the first copy of each path.
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    entries.dedup_by(|b, a| a.0 == b.0);
 
     // CSV dedupe: prefer `X_all.csv` over `X.csv` for the same database.
     let all_csvs: HashSet<String> = entries
@@ -434,6 +539,17 @@ pub fn import_notion(zip_path: &Path, dest_dir: &Path, mut progress: impl FnMut(
         let (clean, all) = strip_id(base, true);
         !(clean.to_ascii_lowercase().ends_with(".csv") && !all && all_csvs.contains(&format!("{}/{}", dir_of(n), clean)))
     });
+
+    // A full-page database exports as `X <id>.md` (its page) *and* `X <id>.csv`: put the table in the page.
+    let page_by_stem: HashMap<(String, String), String> = entries
+        .iter()
+        .filter(|(n, _)| n.to_ascii_lowercase().ends_with(".md"))
+        .map(|(n, _)| {
+            let (clean, _) = strip_id(n.rsplit('/').next().unwrap(), true);
+            ((dir_of(n).to_string(), clean[..clean.len() - 3].to_lowercase()), n.clone())
+        })
+        .collect();
+    let mut merged: HashMap<String, String> = HashMap::new(); // csv old → page old
 
     // Map every old path → new (ID-free, unique) path. Directories first so children follow renames.
     let mut dir_map: HashMap<String, String> = HashMap::new();
@@ -470,8 +586,13 @@ pub fn import_notion(zip_path: &Path, dest_dir: &Path, mut progress: impl FnMut(
         let (mut clean, _) = strip_id(base, true);
         let is_csv = clean.to_ascii_lowercase().ends_with(".csv");
         if is_csv {
-            clean = format!("{}.md", &clean[..clean.len() - 4]);
+            let stem = clean[..clean.len() - 4].to_string();
             csv_targets.push(old.clone());
+            if let Some(page) = page_by_stem.get(&(dir_of(old).to_string(), stem.to_lowercase())) {
+                merged.insert(old.clone(), page.clone());
+                continue; // no file of its own
+            }
+            clean = format!("{stem}.md");
         }
         let mut n = 1;
         let mut cand = clean.clone();
@@ -486,6 +607,10 @@ pub fn import_notion(zip_path: &Path, dest_dir: &Path, mut progress: impl FnMut(
         };
         map.insert(old.clone(), new);
     }
+    for (csv, page) in &merged {
+        let new = map[page].clone();
+        map.insert(csv.clone(), new);
+    }
     // links usually point at `X.csv`, but we kept `X_all.csv`
     for old in &csv_targets {
         if let Some(stripped) = old.strip_suffix("_all.csv") {
@@ -497,6 +622,17 @@ pub fn import_notion(zip_path: &Path, dest_dir: &Path, mut progress: impl FnMut(
     for (o, n) in &dir_map {
         map.entry(o.clone()).or_insert_with(|| n.clone());
     }
+    // Notion ID → new path, for links to database views (`View <id>.md`) that only exist as CSVs
+    let mut ids: HashMap<String, String> = HashMap::new();
+    for (old, _) in &entries {
+        let base = old.rsplit('/').next().unwrap();
+        let stem = base.rsplit_once('.').map(|(s, _)| s).unwrap_or(base);
+        let stem = stem.strip_suffix("_all").unwrap_or(stem);
+        if stem.len() >= 32 && stem.is_char_boundary(stem.len() - 32) && is_hex32(&stem[stem.len() - 32..]) {
+            ids.entry(stem[stem.len() - 32..].to_string()).or_insert_with(|| map[old].clone());
+        }
+    }
+    let lookup = Lookup { map: &map, ids: &ids };
 
     // Where to write: straight into dest, or a fresh subfolder if anything would clash.
     let clash = map.values().any(|p| dest_dir.join(p).exists());
@@ -524,7 +660,7 @@ pub fn import_notion(zip_path: &Path, dest_dir: &Path, mut progress: impl FnMut(
         let (db_name, _) = strip_id(csv_old.rsplit('/').next().unwrap(), true);
         let title = db_name.trim_end_matches(".csv").trim_end_matches(".CSV").to_string();
         let Some(header) = rows.first().cloned() else {
-            tables.insert(csv_old.clone(), Table { title, header: vec![], rows: vec![] });
+            tables.insert(csv_old.clone(), Table { title, header: vec![], rows: vec![], csv_dir: dir_of(csv_old).to_string() });
             continue;
         };
         // row pages live in a sibling folder named like the database
@@ -551,15 +687,21 @@ pub fn import_notion(zip_path: &Path, dest_dir: &Path, mut progress: impl FnMut(
             let mut r = r.clone();
             r.resize(ncol, String::new());
             let page = pages_by_title.get(r[0].trim()).map(|page_old| {
-                row_frontmatter.entry(page_old.clone()).or_insert_with(|| frontmatter(&header, &r));
+                row_frontmatter.entry(page_old.clone()).or_insert_with(|| frontmatter(&header, &r, &checkbox_cols(&header, &rows[1..])));
                 map[page_old].clone()
             });
             out_rows.push((r, page));
         }
-        tables.insert(csv_old.clone(), Table { title, header, rows: out_rows });
+        tables.insert(csv_old.clone(), Table { title, header, rows: out_rows, csv_dir: parent.to_string() });
     }
-    // new `.md` path of each database → its table (to embed it where a page links to it)
-    let by_new_md: HashMap<String, &Table> = tables.iter().map(|(old, t)| (map[old].clone(), t)).collect();
+    // every name a CSV can be linked by → its table
+    let mut csv_alias: HashMap<String, String> = tables.keys().map(|k| (k.clone(), k.clone())).collect();
+    for k in tables.keys() {
+        if let Some(stripped) = k.strip_suffix("_all.csv") {
+            csv_alias.insert(format!("{stripped}.csv"), k.clone());
+        }
+    }
+    let page_tables: HashMap<&str, &str> = merged.iter().map(|(c, p)| (p.as_str(), c.as_str())).collect();
 
     // Write everything (create_new: never overwrite).
     let total = entries.len();
@@ -570,14 +712,32 @@ pub fn import_notion(zip_path: &Path, dest_dir: &Path, mut progress: impl FnMut(
             fs::create_dir_all(p).map_err(|e| e.to_string())?;
         }
         let lower = old.to_ascii_lowercase();
+        if merged.contains_key(old) {
+            summary.databases += 1; // written inside its page
+            progress(i + 1, total);
+            continue;
+        }
         let bytes: Vec<u8> = if let Some(table) = tables.get(old) {
             summary.databases += 1;
-            format!("# {}\n\n{}", table.title, table.render(dir_of(new))).into_bytes()
+            format!("# {}\n\n{}", table.title, table.render(dir_of(new), &lookup)).into_bytes()
         } else if lower.ends_with(".md") {
             summary.pages += 1;
             let text = String::from_utf8_lossy(data);
-            let linked = rewrite_links(&text, old, new, &map, &mut summary.warnings);
-            let mut md = convert_html(&embed_tables(&linked, new, &by_new_md));
+            // inline databases → placeholders, fix links, then put the tables in
+            let (marked, inline) = mark_inline_databases(&text, old, &csv_alias);
+            let mut linked = rewrite_links(&marked, old, new, &lookup, &mut summary.warnings);
+            for (i, csv) in inline.iter().enumerate() {
+                linked = linked.replace(&placeholder(i), tables[csv].render(dir_of(new), &lookup).trim_end());
+            }
+            if let Some(csv) = page_tables.get(old.as_str()) {
+                if !inline.iter().any(|c| c == csv) {
+                    let t = tables[*csv].render(dir_of(new), &lookup);
+                    if !t.is_empty() {
+                        linked = format!("{}\n\n{}", linked.trim_end(), t);
+                    }
+                }
+            }
+            let mut md = convert_html(&linked);
             if let Some(fm) = row_frontmatter.get(old) {
                 if !md.starts_with("---") {
                     md = format!("{fm}{md}");
@@ -606,6 +766,8 @@ mod tests {
     const B: &str = "fedcba9876543210fedcba9876543210";
     const C: &str = "aaaaaaaaaaaaaaaabbbbbbbbbbbbbbbb";
     const D: &str = "cccccccccccccccccccccccccccccccc";
+    const E: &str = "dddddddddddddddddddddddddddddddd";
+    const F: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
 
     fn make_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
         let mut buf = Cursor::new(Vec::new());
@@ -643,7 +805,7 @@ mod tests {
     fn full_import() {
         let t = tempfile::tempdir().unwrap();
         let home = format!(
-            "# Home\n\nSee [Child](Home%20{A}/Child%20{B}.md) and [web](https://notion.so/x).\n\n![pic](Home%20{A}/photo.png)\n\n<aside>\n💡 Tip text\n\n</aside>\n\n[Tasks](Home%20{A}/Tasks%20{C}.csv)\n[gone](Nope%20{D}.md)\n"
+            "# Home\n\nSee [Child](Home%20{A}/Child%20{B}.md) and [web](https://notion.so/x).\n\n![pic](Home%20{A}/photo.png)\n\n<aside>\n💡 Tip text\n\n</aside>\n\n[Tasks](Home%20{A}/Tasks%20{C}.csv)\n[gone](Nope%20{E}.md)\n"
         );
         let child = format!("# Child\n\nBack to [Home](../Home%20{A}.md)\n");
         let csv = "Name,Status,Due\nWrite spec,Done,2024-01-02\n\"Ship, it\",Todo,\n";
@@ -693,6 +855,63 @@ mod tests {
         assert!(s2.dest.contains("Notion import "), "{}", s2.dest);
         assert!(Path::new(&s2.dest).join("Home.md").exists());
         assert_eq!(fs::read_to_string(dest.join("Home.md")).unwrap(), home);
+    }
+
+    /// The patterns from a real workspace export.
+    #[test]
+    fn real_export_quirks() {
+        let t = tempfile::tempdir().unwrap();
+        let attachment_zip = make_zip(&[("font.ttf", b"TTF"), ("README.txt", b"r")]);
+        // full-page database: page + CSV with the same name; a linked view pointing at `View <id>.md`
+        let crm_page = format!("# CRM\n\n> [!note]\n> Intro callout\n\nSee [All tasks](CRM/All%20tasks%20{F}.md)\n");
+        let crm_csv = format!("Name,Done,Owner\nCall Bob,Yes,Bob (CRM/People/Bob%20{E}.md)\nEmail,No,\n");
+        let view_csv = "Name\nX\n";
+        let bob = "# Bob\n";
+        let part = make_zip(&[
+            (&format!("Export-0000/CRM {A}.md"), crm_page.as_bytes()),
+            (&format!("Export-0000/CRM {A}.csv"), crm_csv.as_bytes()),
+            (&format!("Export-0000/CRM {A}/All tasks {F}.csv"), view_csv.as_bytes()),
+            (&format!("Export-0000/CRM {A}/People/Bob {E}.md"), bob.as_bytes()),
+            (&format!("Export-0000/CRM {A}/Call Bob {B}.md"), b"# Call Bob\n"),
+            (&format!("Export-0000/CRM {A}/1.png"), b"P1"),
+            (&format!("Export-0000/attachments/u1/Fonts.zip"), &attachment_zip),
+        ]);
+        // two parts that both contain the same image (duplicates)
+        let part2 = make_zip(&[(&format!("Export-0000/CRM {A}/1.png"), b"P1")]);
+        let outer = make_zip(&[("Part-1.zip", &part), ("Part-2.zip", &part2)]);
+        let zp = t.path().join("e.zip");
+        fs::write(&zp, outer).unwrap();
+        let dest = t.path().join("v");
+        fs::create_dir_all(&dest).unwrap();
+        let s = import_notion(&zp, &dest, |_, _| {}).unwrap();
+        assert!(s.warnings.is_empty(), "{:?}", s.warnings);
+
+        // Export- folder stripped, no `(2)` duplicates, attachment zip kept as a file
+        assert!(dest.join("CRM.md").exists() && !dest.join("CRM (2).md").exists());
+        assert!(!dest.join("Export-0000").exists());
+        assert!(dest.join("attachments/u1/Fonts.zip").exists() && !dest.join("font.ttf").exists());
+        assert!(dest.join("CRM/1.png").exists() && !dest.join("CRM/1 (2).png").exists());
+
+        let crm = fs::read_to_string(dest.join("CRM.md")).unwrap();
+        // page text kept, table appended, view link resolved through its CSV
+        assert!(crm.contains("> Intro callout"), "{crm}");
+        assert!(crm.contains("[All tasks](CRM/All%20tasks.md)"), "{crm}");
+        assert!(crm.contains("| Name | Done | Owner |"), "{crm}");
+        // relation → link, checkbox → ☑ / ☐, row link
+        assert!(crm.contains("| [Call Bob](CRM/Call%20Bob.md) | ☑ | [Bob](CRM/People/Bob.md) |"), "{crm}");
+        assert!(crm.contains("| Email | ☐ |  |"), "{crm}");
+        let row = fs::read_to_string(dest.join("CRM/Call Bob.md")).unwrap();
+        assert!(row.starts_with("---\nName: Call Bob\nDone: true\nOwner: Bob\n---\n"), "{row}");
+    }
+
+    #[test]
+    fn relations_parse() {
+        assert_eq!(
+            parse_relations("A (x%20id.md), B, c (y.md)"),
+            Some(vec![("A".into(), "x%20id.md".into()), ("B, c".into(), "y.md".into())])
+        );
+        assert_eq!(parse_relations("plain text (not a link)"), None);
+        assert_eq!(parse_relations(""), None);
     }
 
     #[test]

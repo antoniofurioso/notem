@@ -63,7 +63,7 @@ export function baseExtensions(baseDir = ""): AnyExtension[] {
     }),
     TaskList,
     TaskItem.configure({ nested: true }),
-    TableKit.configure({ table: { resizable: false } }),
+    TableKit.configure({ table: { resizable: false, cellMinWidth: 110 } }),
     NoteImage.configure({ baseDir, inline: false, allowBase64: false }),
     Markdown.configure({ indentation: { style: "space", size: 2 } }),
   ];
