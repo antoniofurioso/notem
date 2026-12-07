@@ -23,10 +23,8 @@ export function FileViewer({ path }: { path: string }) {
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
   const [failed, setFailed] = useState(false);
 
+  // (the viewer is keyed by path, so state starts fresh for each file)
   useEffect(() => {
-    setActual(false);
-    setSize(null);
-    setFailed(false);
     const on = (e: Event) => {
       if ((e as CustomEvent<string[]>).detail.some((p) => p === path)) {
         setFailed(false);
@@ -39,27 +37,28 @@ export function FileViewer({ path }: { path: string }) {
 
   const src = assetUrl(path, version);
   const bar = (
-    <div className="flex h-9 shrink-0 items-center gap-2 border-b border-black/[.06] px-3 text-[12px] text-neutral-500 dark:border-white/[.08]">
-      <span className="truncate font-medium text-neutral-700 dark:text-neutral-200">{baseName(path)}</span>
-      {size && <span>{size.w} × {size.h}</span>}
+    <div className="@container flex h-9 shrink-0 items-center gap-2 whitespace-nowrap border-b border-black/[.06] px-3 text-[12px] text-neutral-500 dark:border-white/[.08]">
+      <span className="min-w-0 truncate font-medium text-neutral-700 dark:text-neutral-200">{baseName(path)}</span>
+      {size && <span className="hidden shrink-0 @sm:inline">{size.w} × {size.h}</span>}
       {kind === "image" && size && (
-        <button onClick={() => setActual((a) => !a)} className="rounded px-1.5 py-0.5 hover:bg-black/[.05] dark:hover:bg-white/[.08]">
+        <button onClick={() => setActual((a) => !a)} className="shrink-0 rounded px-1.5 py-0.5 hover:bg-black/[.05] dark:hover:bg-white/[.08]">
           {actual ? "Fit" : "100%"}
         </button>
       )}
       <div className="flex-1" />
       <button
         onClick={() => api.openWithDefaultApp(path).catch(showError)}
-        className="flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-black/[.05] dark:hover:bg-white/[.08]"
-        title="Open with the default app (e.g. Preview)"
+        className="flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 hover:bg-black/[.05] dark:hover:bg-white/[.08]"
+        title="Open in Preview"
       >
-        <ExternalLink size={13} /> Open in {kind === "pdf" || kind === "image" ? "Preview" : "default app"}
+        <ExternalLink size={13} /> <span className="hidden @md:inline">Open in Preview</span>
       </button>
       <button
         onClick={() => api.revealInFinder(path).catch(showError)}
-        className="flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-black/[.05] dark:hover:bg-white/[.08]"
+        className="flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 hover:bg-black/[.05] dark:hover:bg-white/[.08]"
+        title="Show in Finder"
       >
-        <FolderSearch size={13} /> Show in Finder
+        <FolderSearch size={13} /> <span className="hidden @md:inline">Show in Finder</span>
       </button>
     </div>
   );
