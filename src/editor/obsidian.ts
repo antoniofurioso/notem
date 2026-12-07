@@ -15,9 +15,11 @@ export type WikiOptions = {
   open: (target: string, newTab: boolean) => void;
   /** A normal Markdown link `[text](href)` was clicked. */
   openHref: (href: string, newTab: boolean) => void;
+  /** `![[image.png]]` → URL to show it, or null. */
+  embedSrc: (target: string) => string | null;
 };
 
-function decorate(doc: PMNode, selFrom: number, selTo: number, exists: WikiOptions["exists"]) {
+function decorate(doc: PMNode, selFrom: number, selTo: number, exists: WikiOptions["exists"], embedSrc: WikiOptions["embedSrc"]) {
   const decos: Decoration[] = [];
 
   doc.descendants((node, pos) => {
@@ -50,6 +52,30 @@ function decorate(doc: PMNode, selFrom: number, selTo: number, exists: WikiOptio
       const alias = m[3]?.trim() ? m[3] : undefined;
       const labelFrom = alias !== undefined ? to - 2 - alias.length : from + 2;
       const labelTo = to - 2;
+      const bang = m.index > 0 && text[m.index - 1] === "!";
+      const src = bang ? embedSrc(target) : null;
+      if (src) {
+        // ![[image.png]]: show the image; the raw syntax only while the caret is on it
+        const start = from - 1;
+        const onIt = selFrom <= to && selTo >= start;
+        decos.push(Decoration.inline(start, to, { class: onIt ? "md-syntax" : "md-hidden" }));
+        decos.push(
+          Decoration.widget(
+            to,
+            () => {
+              const img = document.createElement("img");
+              img.src = src;
+              img.className = "wiki-embed";
+              img.dataset.target = target;
+              img.alt = target;
+              img.draggable = false;
+              return img;
+            },
+            { side: 1, key: `embed:${src}` },
+          ),
+        );
+        continue;
+      }
       const editing = selFrom <= to && selTo >= from; // caret touches the link → show raw
       const cls = `wikilink${exists(target) ? "" : " wikilink-missing"}`;
       decos.push(Decoration.inline(labelFrom, labelTo, { class: cls, "data-target": target, title: target }));
@@ -74,7 +100,7 @@ function decorate(doc: PMNode, selFrom: number, selTo: number, exists: WikiOptio
 export const ObsidianSyntax = Extension.create<WikiOptions>({
   name: "obsidianSyntax",
   addOptions() {
-    return { exists: () => true, open: () => {}, openHref: () => {} };
+    return { exists: () => true, open: () => {}, openHref: () => {}, embedSrc: () => null };
   },
   addProseMirrorPlugins() {
     const opts = this.options;
@@ -82,12 +108,12 @@ export const ObsidianSyntax = Extension.create<WikiOptions>({
       new Plugin({
         key: new PluginKey("obsidianSyntax"),
         props: {
-          decorations: (state) => decorate(state.doc, state.selection.from, state.selection.to, opts.exists),
+          decorations: (state) => decorate(state.doc, state.selection.from, state.selection.to, opts.exists, opts.embedSrc),
           handleDOMEvents: {
             mousedown: (_view, event) => {
               if (event.button !== 0 || event.altKey) return false; // ⌥-click to place the caret in a link
               const target = event.target as HTMLElement;
-              const wiki = target.closest?.(".wikilink") as HTMLElement | null;
+              const wiki = target.closest?.(".wikilink, .wiki-embed") as HTMLElement | null;
               if (wiki) {
                 event.preventDefault();
                 opts.open(wiki.dataset.target ?? "", event.metaKey);
@@ -157,4 +183,22 @@ export function resolveHref(href: string, fromPath: string, root: string, notes:
   const hit = lower.get(abs.toLowerCase()) ?? lower.get((abs + ".md").toLowerCase());
   if (hit) return { kind: "note", path: hit };
   return { kind: "file", path: abs };
+}
+
+/**
+ * `[[photo.png]]` / `![[doc.pdf]]`: find a non-note file by name or path
+ * (same folder first, then shortest path), like Obsidian.
+ */
+export function resolveFileLink(target: string, files: string[], fromPath: string, root: string): string | null {
+  const t = target.replace(/^\/+/, "").toLowerCase();
+  if (!t || /\.md$/i.test(t) || !/\.[a-z0-9]+$/i.test(t)) return null;
+  const rel = (p: string) => p.slice(root.length + 1).toLowerCase();
+  const matches = files.filter((p) => !/\.md$/i.test(p) && (rel(p) === t || rel(p).endsWith("/" + t)));
+  if (!matches.length) return null;
+  const dir = fromPath.slice(0, fromPath.lastIndexOf("/") + 1);
+  return (
+    matches.find((p) => rel(p) === t) ??
+    matches.find((p) => p.startsWith(dir) && !p.slice(dir.length).includes("/")) ??
+    [...matches].sort((a, b) => a.length - b.length)[0]
+  );
 }

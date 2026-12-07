@@ -23,6 +23,7 @@ type Props = {
   linkExists: (target: string) => boolean;
   openLink: (target: string, newTab: boolean) => void;
   openHref: (href: string, newTab: boolean) => void;
+  embedSrc: (target: string) => string | null;
   /** Reports the live editor (for the outline). */
   onEditor?: (editor: Editor | null) => void;
   /** For blocks that need the app (database views). */
@@ -56,9 +57,9 @@ const imageFiles = (list: FileList | null | undefined) => Array.from(list ?? [])
  * editor (and undo history). The file is only rewritten after a real edit,
  * so opening a note never changes it on disk.
  */
-export function NoteEditor({ path, value, onChange, notes, linkExists, openLink, openHref, jumpTo, onEditor, ctx }: Props) {
-  const live = useRef({ notes, linkExists, openLink, openHref });
-  live.current = { notes, linkExists, openLink, openHref };
+export function NoteEditor({ path, value, onChange, notes, linkExists, openLink, openHref, embedSrc, jumpTo, onEditor, ctx }: Props) {
+  const live = useRef({ notes, linkExists, openLink, openHref, embedSrc });
+  live.current = { notes, linkExists, openLink, openHref, embedSrc };
   const initial = useMemo(() => splitFrontmatter(value), []); // eslint-disable-line react-hooks/exhaustive-deps
   // frontmatter and body are saved separately: editing a property never re-serializes the body
   const [frontmatter, setFrontmatter] = useState(initial.frontmatter);
@@ -76,6 +77,7 @@ export function NoteEditor({ path, value, onChange, notes, linkExists, openLink,
         exists: (t) => live.current.linkExists(t),
         open: (t, nt) => live.current.openLink(t, nt),
         openHref: (h, nt) => live.current.openHref(h, nt),
+        embedSrc: (t) => live.current.embedSrc(t),
       }),
     ],
     content: initial.body,

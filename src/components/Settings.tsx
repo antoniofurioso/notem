@@ -7,6 +7,8 @@ import { Theme } from "../lib/settings";
 type Props = {
   theme: Theme;
   setTheme: (t: Theme) => void;
+  showAttachments: boolean;
+  setShowAttachments: (v: boolean) => void;
   folder: string | null;
   onChangeFolder: () => void;
   onClose: () => void;
@@ -18,7 +20,7 @@ const THEMES: { id: Theme; label: string; icon: typeof Sun }[] = [
   { id: "dark", label: "Dark", icon: Moon },
 ];
 
-export function Settings({ theme, setTheme, folder, onChangeFolder, onClose }: Props) {
+export function Settings({ theme, setTheme, showAttachments, setShowAttachments, folder, onChangeFolder, onClose }: Props) {
   useEffect(() => {
     const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", k);
@@ -54,6 +56,14 @@ export function Settings({ theme, setTheme, folder, onChangeFolder, onClose }: P
               {label}
             </button>
           ))}
+        </div>
+
+        <div className="mb-5">
+          <div className="mb-1.5 text-[12px] font-medium text-neutral-500">Sidebar</div>
+          <label className="flex items-center gap-2 text-[13px]">
+            <input type="checkbox" checked={showAttachments} onChange={(e) => setShowAttachments(e.target.checked)} />
+            Show images and PDFs
+          </label>
         </div>
 
         <UpdatesSetting />

@@ -13,9 +13,11 @@ import { QuickOpen } from "./search/QuickOpen";
 import { Jump, SearchPanel } from "./search/SearchPanel";
 import { Theme, applyTheme, loadTheme, saveTheme, store } from "./lib/settings";
 import { SaveStatus, VAULT_CHANGED_EVENT, flushAllNotes } from "./editor/useNote";
-import { resolveHref, resolveWikilink } from "./editor/obsidian";
+import { resolveFileLink, resolveHref, resolveWikilink } from "./editor/obsidian";
 import { RELOCATED_EVENT } from "./editor/NoteContext";
-import { api, TreeNode, baseName, flattenNotes, noteTitle, parentDir } from "./lib/api";
+import { api, TreeNode, baseName, fileKind, flattenFiles, flattenNotes, noteTitle, notesOnly, parentDir } from "./lib/api";
+import { FileViewer } from "./workspace/FileViewer";
+import { convertFileSrc } from "@tauri-apps/api/core";
 import * as L from "./workspace/layout";
 import { NotePane, LinkHandlers } from "./workspace/NotePane";
 import { TabBar } from "./workspace/TabBar";
@@ -89,7 +91,7 @@ export default function App() {
       const t = await refresh();
       const s = await store();
       await s.set("lastFolder", canonical);
-      const exists = new Set(flattenNotes(t));
+      const exists = new Set(flattenFiles(t));
       const saved = (await s.get<Record<string, unknown>>("layouts"))?.[canonical];
       let l = L.restore(saved, (p) => exists.has(p));
       if (!saved) {
@@ -174,6 +176,14 @@ export default function App() {
   }, [refresh]);
 
   const notes = useMemo(() => flattenNotes(tree), [tree]);
+  const files = useMemo(() => flattenFiles(tree), [tree]);
+  const [showAttachments, setShowAttachments] = useState(true);
+  useEffect(() => {
+    store()
+      .then((s) => s.get<boolean>("showAttachments"))
+      .then((v) => setShowAttachments(v !== false));
+  }, []);
+  const sidebarTree = useMemo(() => (tree && !showAttachments ? notesOnly(tree) : tree), [tree, showAttachments]);
   const noteRefs = useMemo(() => {
     const count = new Map<string, number>();
     notes.forEach((p) => count.set(noteTitle(p).toLowerCase(), (count.get(noteTitle(p).toLowerCase()) ?? 0) + 1));
@@ -192,11 +202,13 @@ export default function App() {
   const links: LinkHandlers = useMemo(
     () => ({
       notes: noteRefs,
-      linkExists: (target, from) => !!root && resolveWikilink(target, notes, from, root) !== null,
+      linkExists: (target, from) =>
+        !!root && (resolveWikilink(target, notes, from, root) !== null || resolveFileLink(target, files, from, root) !== null),
       openLink: async (target, from, newTab) => {
         if (!root) return;
-        const hit = resolveWikilink(target, notes, from, root);
-        if (hit) return open(hit, newTab ? "tab" : "replace");
+        const hit = resolveWikilink(target, notes, from, root) ?? resolveFileLink(target, files, from, root);
+        if (hit) return fileKind(hit) ? open(hit, newTab ? "tab" : "replace") : void api.openWithDefaultApp(hit).catch(showError);
+        if (/\.[a-z0-9]+$/i.test(target) && !/\.md$/i.test(target)) return showError(`"${target}" isn't in this folder.`);
         try {
           // missing note: create it (like Obsidian), next to the current note
           const p = await api.createNote(parentDir(from), baseName(target.replace(/\.md$/i, "")) || "Untitled");
@@ -212,14 +224,24 @@ export default function App() {
         if (!t) return;
         if (t.kind === "web") openUrl(t.url).catch(showError);
         else if (t.kind === "note") open(t.path, newTab ? "tab" : "replace");
-        else showError(`"${t.path.slice(root.length + 1)}" isn't a note in this folder.`);
+        else if (fileKind(t.path)) open(t.path, newTab ? "tab" : "replace"); // image / PDF viewer
+        else api.openWithDefaultApp(t.path).catch(() => showError(`"${t.path.slice(root.length + 1)}" isn't in this folder.`));
       },
       root,
       paths: notes,
       openPath: (p, newTab) => open(p, newTab ? "tab" : "replace"),
       openUrl: (u) => void openUrl(u).catch(showError),
+      embedSrc: (target, from) => {
+        const p = root ? resolveFileLink(target, files, from, root) : null;
+        if (!p || fileKind(p) !== "image") return null;
+        try {
+          return convertFileSrc(p);
+        } catch {
+          return null;
+        }
+      },
     }),
-    [noteRefs, notes, root, open, refresh],
+    [noteRefs, notes, files, root, open, refresh],
   );
 
   const actions: SidebarActions = {
@@ -492,7 +514,7 @@ export default function App() {
             <span className="text-[11px]">⌘P</span>
           </button>
           <div className="min-h-0 flex-1">
-            <Sidebar tree={tree} activePath={currentPath} renaming={renaming} setRenaming={setRenaming} actions={actions} />
+            <Sidebar tree={sidebarTree ?? tree} activePath={currentPath} renaming={renaming} setRenaming={setRenaming} actions={actions} />
           </div>
         </aside>
       )}
@@ -519,7 +541,9 @@ export default function App() {
               right={last ? toolbar : undefined}
             />
             <div data-pane-scroll className="min-h-0 flex-1 overflow-y-auto bg-white dark:bg-neutral-900">
-              {path ? (
+              {path && fileKind(path) !== "note" ? (
+                <FileViewer key={path} path={path} />
+              ) : path ? (
                 <NotePane
                   key={path}
                   path={path}
@@ -557,6 +581,11 @@ export default function App() {
         <Settings
           theme={theme}
           setTheme={setTheme}
+          showAttachments={showAttachments}
+          setShowAttachments={(v) => {
+            setShowAttachments(v);
+            store().then((s) => s.set("showAttachments", v));
+          }}
           folder={root}
           onChangeFolder={() => {
             setPanel(null);
@@ -567,7 +596,7 @@ export default function App() {
       )}
       {panel === "quick-open" && (
         <QuickOpen
-          notes={notes}
+          notes={files}
           root={root}
           onOpen={(p) => {
             setPanel(null);

@@ -46,6 +46,16 @@ fn is_md(p: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// Files Notem can show besides notes: images and PDFs.
+pub const VIEWABLE_EXTS: &[&str] = &["pdf", "png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp", "heic", "heif", "tif", "tiff", "ico"];
+
+fn is_viewable(p: &Path) -> bool {
+    p.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| VIEWABLE_EXTS.iter().any(|v| e.eq_ignore_ascii_case(v)))
+        .unwrap_or(false)
+}
+
 fn sort_nodes(v: &mut [Node]) {
     v.sort_by(|a, b| {
         b.is_dir
@@ -54,7 +64,7 @@ fn sort_nodes(v: &mut [Node]) {
     });
 }
 
-/// Walk `root` and build a tree of folders and `.md` files.
+/// Walk `root` and build a tree of folders, `.md` notes, images and PDFs.
 /// Hidden entries, `.obsidian`, `node_modules`, `.git` and gitignored paths are skipped.
 pub fn list_tree(root: &Path) -> Result<Node> {
     let walker = ignore::WalkBuilder::new(root)
@@ -76,7 +86,7 @@ pub fn list_tree(root: &Path) -> Result<Node> {
         }
         let path = entry.path().to_path_buf();
         let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
-        if !is_dir && !is_md(&path) {
+        if !is_dir && !is_md(&path) && !is_viewable(&path) {
             continue;
         }
         let parent = path.parent().unwrap_or(root).to_path_buf();
@@ -176,11 +186,16 @@ pub fn create_folder(dir: &Path, name: &str) -> Result<PathBuf> {
     Ok(p)
 }
 
-/// Rename in place; never overwrites. Keeps `.md` on files if the user drops it.
+/// Rename in place; never overwrites. Keeps the file's extension if the user drops it.
 pub fn rename(p: &Path, new_name: &str) -> Result<PathBuf> {
     let mut new_name = validate_name(new_name)?.to_string();
-    if p.is_file() && is_md(p) && !new_name.to_lowercase().ends_with(".md") {
-        new_name.push_str(".md");
+    if p.is_file() {
+        if let Some(ext) = p.extension().and_then(|e| e.to_str()) {
+            if !new_name.to_lowercase().ends_with(&format!(".{}", ext.to_lowercase())) {
+                new_name.push('.');
+                new_name.push_str(ext);
+            }
+        }
     }
     let dest = p.parent().ok_or("no parent")?.join(&new_name);
     if dest == p {
@@ -397,7 +412,7 @@ mod tests {
         assert_eq!(names, vec!["b", "a.md", "B note.md"]);
         let b = &tree.children.as_ref().unwrap()[0];
         let bnames: Vec<_> = b.children.as_ref().unwrap().iter().map(|n| n.name.clone()).collect();
-        assert_eq!(bnames, vec!["sub"]); // png filtered out
+        assert_eq!(bnames, vec!["sub", "image.png"]); // images/PDFs listed, dirs first
         assert_eq!(b.children.as_ref().unwrap()[0].children.as_ref().unwrap()[0].name, "deep.md");
     }
 
@@ -425,6 +440,9 @@ mod tests {
         assert!(m.exists() && !r.exists());
         assert!(move_into(&root.join("b"), &root.join("b/sub")).is_err());
         assert!(rename(&root.join("a.md"), "../x").is_err());
+        // other files keep their extension too
+        let png = rename(&root.join("b/image.png"), "photo").unwrap();
+        assert_eq!(png.file_name().unwrap(), "photo.png");
     }
 
     #[test]

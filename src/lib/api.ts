@@ -20,6 +20,8 @@ export const api = {
   rename: (path: string, newName: string) => invoke<string>("rename", { path, newName }),
   movePath: (path: string, destDir: string) => invoke<string>("move_path", { path, destDir }),
   trash: (path: string) => invoke<void>("trash", { path }),
+  openWithDefaultApp: (path: string) => invoke<void>("open_with_default_app", { path }),
+  revealInFinder: (path: string) => invoke<void>("reveal_in_finder", { path }),
   importAttachment: (notePath: string, src: string) => invoke<string>("import_attachment", { notePath, src }),
   saveAttachment: (notePath: string, name: string, bytes: Uint8Array) =>
     invoke<string>("save_attachment", { notePath, name, bytes: Array.from(bytes) }),
@@ -34,8 +36,8 @@ export const noteTitle = (p: string) => baseName(p).replace(/\.md$/i, "");
 /** True if `p` is `base` or inside it. */
 export const isWithin = (p: string, base: string) => p === base || p.startsWith(base + "/");
 
-/** All `.md` files in the tree, depth-first. */
-export function flattenNotes(tree: TreeNode | null): string[] {
+/** All files in the tree (notes, images, PDFs), depth-first. */
+export function flattenFiles(tree: TreeNode | null): string[] {
   const out: string[] = [];
   const walk = (n: TreeNode) => {
     if (!n.isDir) out.push(n.path);
@@ -43,4 +45,21 @@ export function flattenNotes(tree: TreeNode | null): string[] {
   };
   if (tree) walk(tree);
   return out;
+}
+
+/** Only the `.md` notes. */
+export const flattenNotes = (tree: TreeNode | null) => flattenFiles(tree).filter((p) => fileKind(p) === "note");
+
+export type FileKind = "note" | "image" | "pdf";
+const IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg|avif|bmp|heic|heif|tiff?|ico)$/i;
+export function fileKind(path: string): FileKind | null {
+  if (/\.md$/i.test(path)) return "note";
+  if (/\.pdf$/i.test(path)) return "pdf";
+  if (IMAGE_EXT.test(path)) return "image";
+  return null;
+}
+
+/** Tree without images/PDFs (when the sidebar shows notes only). */
+export function notesOnly(n: TreeNode): TreeNode {
+  return { ...n, children: n.children?.filter((c) => c.isDir || fileKind(c.path) === "note").map((c) => (c.isDir ? notesOnly(c) : c)) };
 }

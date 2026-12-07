@@ -185,3 +185,28 @@ describe("tableAsDatabase", () => {
     ).toBeNull();
   });
 });
+
+import { resolveFileLink } from "../obsidian";
+import { fileKind, notesOnly } from "../../lib/api";
+
+describe("files", () => {
+  const root = "/v";
+  const files = ["/v/a.md", "/v/attachments/pic.png", "/v/sub/pic.png", "/v/docs/Report 2024.pdf", "/v/sub/note.md"];
+  it("resolves [[file]] links like Obsidian", () => {
+    expect(resolveFileLink("pic.png", files, "/v/sub/note.md", root)).toBe("/v/sub/pic.png");
+    expect(resolveFileLink("pic.png", files, "/v/a.md", root)).toBe("/v/sub/pic.png".length < "/v/attachments/pic.png".length ? "/v/sub/pic.png" : "/v/attachments/pic.png");
+    expect(resolveFileLink("attachments/pic.png", files, "/v/sub/note.md", root)).toBe("/v/attachments/pic.png");
+    expect(resolveFileLink("Report 2024.pdf", files, "/v/a.md", root)).toBe("/v/docs/Report 2024.pdf");
+    expect(resolveFileLink("a.md", files, "/v/a.md", root)).toBeNull();
+    expect(resolveFileLink("Some note", files, "/v/a.md", root)).toBeNull();
+  });
+  it("file kinds and notes-only tree", () => {
+    expect([fileKind("x.md"), fileKind("x.PDF"), fileKind("x.heic"), fileKind("x.zip")]).toEqual(["note", "pdf", "image", null]);
+    const t = { name: "v", path: "/v", isDir: true, children: [
+      { name: "a.md", path: "/v/a.md", isDir: false },
+      { name: "p.png", path: "/v/p.png", isDir: false },
+      { name: "d", path: "/v/d", isDir: true, children: [{ name: "x.pdf", path: "/v/d/x.pdf", isDir: false }] },
+    ] };
+    expect(JSON.stringify(notesOnly(t))).toBe(JSON.stringify({ ...t, children: [t.children[0], { ...t.children[2], children: [] }] }));
+  });
+});

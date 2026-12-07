@@ -254,6 +254,22 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     Menu::with_items(app, &[&app_menu, &file, &edit, &view, &window])
 }
 
+/// Open a file from the folder with its default app (e.g. Preview for PDFs).
+#[tauri::command]
+fn open_with_default_app(app: tauri::AppHandle, state: State<AppState>, path: String) -> Result<()> {
+    use tauri_plugin_opener::OpenerExt;
+    let p = state.check(&path)?;
+    app.opener().open_path(p.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
+}
+
+/// Show a file or folder in Finder.
+#[tauri::command]
+fn reveal_in_finder(app: tauri::AppHandle, state: State<AppState>, path: String) -> Result<()> {
+    use tauri_plugin_opener::OpenerExt;
+    let p = state.check(&path)?;
+    app.opener().reveal_item_in_dir(p).map_err(|e| e.to_string())
+}
+
 /// Copy a file the user picked (anywhere on disk) into the note's attachments folder.
 #[tauri::command]
 async fn import_attachment(state: State<'_, AppState>, note_path: String, src: String) -> Result<String> {
@@ -302,7 +318,9 @@ pub fn run() {
             import_attachment,
             save_attachment,
             search,
-            import_notion
+            import_notion,
+            open_with_default_app,
+            reveal_in_finder
         ])
         .run(tauri::generate_context!())
         .expect("error while running Notem");

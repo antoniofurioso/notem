@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronRight, FileText, Folder, FolderOpen } from "lucide-react";
+import { ChevronRight, FileText, Folder, FolderOpen, Image as ImageIcon, FileType2 } from "lucide-react";
 import { ContextMenu, MenuItem } from "../components/ContextMenu";
-import { TreeNode, isWithin, parentDir } from "../lib/api";
+import { TreeNode, api, fileKind, isWithin, parentDir } from "../lib/api";
 
 export type SidebarActions = {
   /** mode: replace current tab, new tab (⌘-click) or the pane to the right */
@@ -64,6 +64,7 @@ export function Sidebar({ tree, activePath, renaming, setRenaming, actions }: Pr
       items.push(
         "separator",
         { label: "Rename", onSelect: () => setRenaming(node.path) },
+        { label: "Show in Finder", onSelect: () => void api.revealInFinder(node.path).catch(() => {}) },
         "separator",
         { label: "Move to Trash", danger: true, onSelect: () => actions.trash(node.path) },
       );
@@ -129,6 +130,10 @@ export function Sidebar({ tree, activePath, renaming, setRenaming, actions }: Pr
           <span className="mr-1 shrink-0 text-neutral-400 dark:text-neutral-500">
             {node.isDir ? (
               isOpen ? <FolderOpen size={15} strokeWidth={1.75} /> : <Folder size={15} strokeWidth={1.75} />
+            ) : fileKind(node.path) === "image" ? (
+              <ImageIcon size={15} strokeWidth={1.75} />
+            ) : fileKind(node.path) === "pdf" ? (
+              <FileType2 size={15} strokeWidth={1.75} className="text-red-400" />
             ) : (
               <FileText size={15} strokeWidth={1.75} />
             )}

@@ -15,6 +15,7 @@ export type LinkHandlers = {
   paths: string[];
   openPath: (path: string, newTab: boolean) => void;
   openUrl: (url: string) => void;
+  embedSrc: (target: string, from: string) => string | null;
 };
 
 type Props = {
@@ -70,6 +71,7 @@ export function NotePane({ path, sourceMode, jump, links, onEditor, onStatus }: 
             linkExists={(t) => links.linkExists(t, path)}
             openLink={(t, nt) => links.openLink(t, path, nt)}
             openHref={(h, nt) => links.openHref(h, path, nt)}
+            embedSrc={(t) => links.embedSrc(t, path)}
             jumpTo={jump}
             onEditor={onEditor}
             ctx={{ path, root: links.root, paths: links.paths, open: links.openPath, openUrl: links.openUrl }}

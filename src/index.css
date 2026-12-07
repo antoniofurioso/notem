@@ -281,3 +281,13 @@ html.light {
 .notem-prose .callout-example, .notem-prose .callout-quote, .notem-prose .callout-cite, .notem-prose .callout-abstract, .notem-prose .callout-summary, .notem-prose .callout-tldr { --c: 144 101 176 !important; }
 
 .notem-prose h1, .notem-prose h2, .notem-prose h3, .notem-prose h4, .notem-prose h5, .notem-prose h6 { scroll-margin-top: 16px; }
+
+/* Obsidian embeds: ![[image.png]] */
+.notem-prose img.wiki-embed {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 8px 0;
+  border-radius: 4px;
+  cursor: zoom-in;
+}
