@@ -1,6 +1,6 @@
 [package]
 name = "notem"
-version = "0.8.0"
+version = "0.9.0"
 description = "Minimal Markdown notes app"
 edition = "2021"
 license = "MIT"
