@@ -17,7 +17,20 @@ import {
   Columns3,
   Check,
   Database,
+  ChevronDown,
+  Copy,
+  ArrowUp,
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowDownAZ,
+  ArrowUpZA,
+  TextAlignStart,
+  TextAlignCenter,
+  TextAlignEnd,
+  MoveHorizontal,
 } from "lucide-react";
+import { TableAt, colAlign, tableAt, tableOps } from "./tableOps";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import { useNoteCtx } from "./NoteContext";
 import { resolveHref } from "./obsidian";
@@ -57,7 +70,6 @@ function Btn({
 }
 
 const Sep = () => <div className="mx-0.5 h-5 w-px bg-black/10 dark:bg-white/10" />;
-const HSep = () => <div className="my-0.5 h-px w-5 bg-black/10 dark:bg-white/10" />;
 
 /** Notion-style toolbar on text selection: bold, italic, strike, code, link. */
 export function SelectionToolbar({ editor }: { editor: Editor }) {
@@ -205,80 +217,166 @@ export function tableAsDatabase(table: PMNode, notePath: string, root: string, p
     .join("\n");
 }
 
-/** Row / column controls while the cursor is inside a table. */
+/** Notion-style table controls above the table: Row ▾, Column ▾, full width, database, delete. */
 export function TableToolbar({ editor }: { editor: Editor }) {
   const ctx = useNoteCtx();
-  const run = (f: (c: ReturnType<Editor["chain"]>) => ReturnType<Editor["chain"]>) => f(editor.chain().focus()).run();
-  const tableAt = () => {
-    const { $from } = editor.state.selection;
-    for (let d = $from.depth; d > 0; d--) if ($from.node(d).type.name === "table") return { node: $from.node(d), pos: $from.before(d) };
-    return null;
+  const [menu, setMenu] = useState<null | "row" | "col">(null);
+  const info = useEditorState({
+    editor,
+    selector: ({ editor: e }) => {
+      const t = tableAt(e.state);
+      return t
+        ? { row: t.row, col: t.col, rows: t.table.childCount, cols: t.table.child(0).childCount, align: colAlign(t), pos: t.pos }
+        : null;
+    },
+  });
+  useEffect(() => setMenu(null), [info?.pos]);
+
+  const run = (f: (c: ReturnType<Editor["chain"]>) => ReturnType<Editor["chain"]>) => {
+    f(editor.chain().focus()).run();
+    setMenu(null);
+  };
+  const op = (f: (s: typeof editor.state, t: TableAt) => import("@tiptap/pm/state").Transaction | null) => {
+    const t = tableAt(editor.state);
+    const tr = t && f(editor.state, t);
+    if (tr) editor.view.dispatch(tr.scrollIntoView());
+    editor.commands.focus();
+    setMenu(null);
   };
   const dbConfig = (() => {
-    const t = tableAt();
-    return t && ctx?.root ? tableAsDatabase(t.node, ctx.path, ctx.root, ctx.paths) : null;
+    const t = tableAt(editor.state);
+    return t && ctx?.root ? tableAsDatabase(t.table, ctx.path, ctx.root, ctx.paths) : null;
   })();
   const toDatabase = () => {
-    const t = tableAt();
+    const t = tableAt(editor.state);
     if (!t || !dbConfig) return;
     editor
       .chain()
       .focus()
-      .insertContentAt({ from: t.pos, to: t.pos + t.node.nodeSize }, { type: "notemDatabase", attrs: { config: dbConfig } })
+      .insertContentAt({ from: t.pos, to: t.pos + t.table.nodeSize }, { type: "notemDatabase", attrs: { config: dbConfig } })
       .run();
   };
+
+  const header = info?.row === 0;
+  const rowItems: MenuEntry[] = [
+    { icon: ArrowUpToLine, label: "Insert row above", on: () => run((c) => c.addRowBefore()), off: header },
+    { icon: ArrowDownToLine, label: "Insert row below", on: () => run((c) => c.addRowAfter()) },
+    { icon: Copy, label: "Duplicate row", on: () => op(tableOps.duplicateRow), off: header },
+    "sep",
+    { icon: ArrowUp, label: "Move up", on: () => op((s, t) => tableOps.moveRow(s, t, -1)), off: !info || info.row <= 1 },
+    { icon: ArrowDown, label: "Move down", on: () => op((s, t) => tableOps.moveRow(s, t, 1)), off: !info || header || info.row >= info.rows - 1 },
+    "sep",
+    { icon: Rows3, label: "Delete row", on: () => run((c) => c.deleteRow()), off: header, danger: true },
+  ];
+  const colItems: MenuEntry[] = [
+    { icon: ArrowLeftToLine, label: "Insert column left", on: () => run((c) => c.addColumnBefore()) },
+    { icon: ArrowRightToLine, label: "Insert column right", on: () => run((c) => c.addColumnAfter()) },
+    "sep",
+    { icon: ArrowLeft, label: "Move left", on: () => op((s, t) => tableOps.moveCol(s, t, -1)), off: !info || info.col === 0 },
+    { icon: ArrowRight, label: "Move right", on: () => op((s, t) => tableOps.moveCol(s, t, 1)), off: !info || info.col >= info.cols - 1 },
+    "sep",
+    { icon: ArrowDownAZ, label: "Sort A → Z", on: () => op((s, t) => tableOps.sortCol(s, t, 1)), off: !info || info.rows < 3 },
+    { icon: ArrowUpZA, label: "Sort Z → A", on: () => op((s, t) => tableOps.sortCol(s, t, -1)), off: !info || info.rows < 3 },
+    "sep",
+    { icon: TextAlignStart, label: "Align left", on: () => op((s, t) => tableOps.alignCol(s, t, info?.align === "left" ? null : "left")), checked: info?.align === "left" },
+    { icon: TextAlignCenter, label: "Align center", on: () => op((s, t) => tableOps.alignCol(s, t, info?.align === "center" ? null : "center")), checked: info?.align === "center" },
+    { icon: TextAlignEnd, label: "Align right", on: () => op((s, t) => tableOps.alignCol(s, t, info?.align === "right" ? null : "right")), checked: info?.align === "right" },
+    "sep",
+    { icon: Columns3, label: "Delete column", on: () => run((c) => c.deleteColumn()), off: (info?.cols ?? 0) <= 1, danger: true },
+  ];
+
+  const tab = (id: "row" | "col", label: string) => (
+    <button
+      onMouseDown={(e) => {
+        e.preventDefault();
+        setMenu((m) => (m === id ? null : id));
+      }}
+      className={`flex h-7 items-center gap-1 rounded-md px-2 text-[13px] ${
+        menu === id ? "bg-black/[.07] dark:bg-white/[.1]" : "hover:bg-black/[.06] dark:hover:bg-white/[.08]"
+      }`}
+    >
+      {label}
+      <ChevronDown size={13} className="text-neutral-400" />
+    </button>
+  );
+
   return (
     <BubbleMenu
       editor={editor}
       pluginKey="tableToolbar"
-      options={{ placement: "right-start", offset: 6, flip: false, shift: true }}
+      options={{ placement: "top-start", offset: 6, flip: false, shift: true }}
       getReferencedVirtualElement={() => {
         // anchor to the whole table, not the caret
-        const { $from } = editor.state.selection;
-        for (let d = $from.depth; d > 0; d--) {
-          if ($from.node(d).type.name === "table") {
-            const dom = editor.view.nodeDOM($from.before(d)) as HTMLElement | null;
-            const el = dom?.querySelector?.("table") ?? dom;
-            if (el) return { getBoundingClientRect: () => el.getBoundingClientRect() };
-          }
-        }
-        return null;
+        const t = tableAt(editor.state);
+        const dom = t && (editor.view.nodeDOM(t.pos) as HTMLElement | null);
+        const el = dom?.querySelector?.("table") ?? dom;
+        return el ? { getBoundingClientRect: () => el.getBoundingClientRect() } : null;
       }}
       shouldShow={({ editor: e, state }) => e.isActive("table") && (state.selection.empty || !!(state.selection as any).$anchorCell)}
     >
-      <div className={`${BAR} flex-col`}>
-        <Btn on={() => run((c) => c.addRowBefore())} title="Add row above">
-          <ArrowUpToLine size={15} />
-        </Btn>
-        <Btn on={() => run((c) => c.addRowAfter())} title="Add row below">
-          <ArrowDownToLine size={15} />
-        </Btn>
-        <Btn on={() => run((c) => c.deleteRow())} title="Delete row" danger>
-          <Rows3 size={15} />
-        </Btn>
-        <HSep />
-        <Btn on={() => run((c) => c.addColumnBefore())} title="Add column left">
-          <ArrowLeftToLine size={15} />
-        </Btn>
-        <Btn on={() => run((c) => c.addColumnAfter())} title="Add column right">
-          <ArrowRightToLine size={15} />
-        </Btn>
-        <Btn on={() => run((c) => c.deleteColumn())} title="Delete column" danger>
-          <Columns3 size={15} />
-        </Btn>
-        <HSep />
-        <Btn on={() => run((c) => c.deleteTable())} title="Delete table" danger>
-          <Trash2 size={15} />
-        </Btn>
-        {dbConfig && (
-          <>
-            <HSep />
-            <Btn on={toDatabase} title="Turn into database (table, gallery, board views of the linked notes)">
-              <Database size={15} className="text-blue-500" />
-            </Btn>
-          </>
-        )}
+      <div className="relative">
+        <div className={BAR}>
+          {tab("row", header ? "Header row" : `Row ${info?.row ?? ""}`)}
+          {tab("col", `Column ${(info?.col ?? 0) + 1}`)}
+          {ctx?.toggleWide && (
+            <>
+              <Sep />
+              <Btn on={ctx.toggleWide} title={ctx.wide ? "Back to normal width" : "Full width page"} active={ctx.wide}>
+                <MoveHorizontal size={15} />
+                <span className="ml-1">Full width</span>
+              </Btn>
+            </>
+          )}
+          {dbConfig && (
+            <>
+              <Sep />
+              <Btn on={toDatabase} title="Turn into database (table, gallery, board views of the linked notes)">
+                <Database size={15} className="text-blue-500" />
+              </Btn>
+            </>
+          )}
+          <Sep />
+          <Btn on={() => run((c) => c.deleteTable())} title="Delete table" danger>
+            <Trash2 size={15} />
+          </Btn>
+        </div>
+        {menu && <MenuList items={menu === "row" ? rowItems : colItems} left={menu === "row" ? 0 : 84} />}
       </div>
     </BubbleMenu>
+  );
+}
+
+type MenuEntry =
+  | "sep"
+  | { icon: React.ComponentType<{ size?: number; className?: string }>; label: string; on: () => void; off?: boolean; danger?: boolean; checked?: boolean };
+
+function MenuList({ items, left }: { items: MenuEntry[]; left: number }) {
+  return (
+    <div
+      style={{ left }}
+      className="absolute top-full z-50 mt-1 w-52 rounded-lg border border-black/10 bg-white p-1 shadow-xl dark:border-white/10 dark:bg-neutral-800"
+    >
+      {items.map((it, i) =>
+        it === "sep" ? (
+          <div key={i} className="mx-1 my-1 h-px bg-black/[.07] dark:bg-white/[.08]" />
+        ) : (
+          <button
+            key={i}
+            disabled={it.off}
+            onMouseDown={(e) => {
+              e.preventDefault();
+              if (!it.off) it.on();
+            }}
+            className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] disabled:opacity-35 ${
+              it.off ? "" : "hover:bg-black/[.05] dark:hover:bg-white/[.07]"
+            } ${it.danger ? "text-red-600 dark:text-red-400" : ""}`}
+          >
+            <it.icon size={15} className={it.danger ? "" : "text-neutral-500 dark:text-neutral-400"} />
+            <span className="flex-1">{it.label}</span>
+            {it.checked && <Check size={14} className="text-blue-500" />}
+          </button>
+        ),
+      )}
+    </div>
   );
 }

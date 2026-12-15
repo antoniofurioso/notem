@@ -4,7 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { Editor } from "@tiptap/react";
-import { Settings as SettingsIcon, Code2, Search, Columns2, TableOfContents } from "lucide-react";
+import { Settings as SettingsIcon, Code2, Search, Columns2, TableOfContents, MoveHorizontal } from "lucide-react";
 import { Sidebar, SidebarActions } from "./sidebar/Sidebar";
 import { Settings } from "./components/Settings";
 import { ImportDialog, ImportState } from "./components/ImportDialog";
@@ -48,6 +48,24 @@ export default function App() {
   const [editors, setEditors] = useState<Record<string, Editor | null>>({});
   const [statuses, setStatuses] = useState<Record<string, SaveStatus>>({});
   const [sourcePanes, setSourcePanes] = useState<Set<string>>(new Set());
+  // Notes shown full width (Notion's "Full width"); app setting, the file is untouched.
+  const [wideNotes, setWideNotes] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    store()
+      .then((s) => s.get<string[]>("wideNotes"))
+      .then((v) => v && setWideNotes(new Set(v)))
+      .catch(() => {});
+  }, []);
+  const toggleWide = (p: string | null) =>
+    p &&
+    setWideNotes((prev) => {
+      const n = new Set(prev);
+      n.has(p) ? n.delete(p) : n.add(p);
+      store()
+        .then((s) => s.set("wideNotes", [...n]))
+        .catch(() => {});
+      return n;
+    });
   const [jump, setJump] = useState<{ pane: string; jump: Jump } | null>(null);
 
   const focusedPane = layout.panes[layout.focused];
@@ -348,6 +366,8 @@ export default function App() {
         return setSidebarOpen((v) => !v);
       case "toggle-outline":
         return toggleOutline();
+      case "toggle-full-width":
+        return toggleWide(currentPath);
       case "new-note":
         return root && actions.newNote(currentPath ? parentDir(currentPath) : root);
       case "new-tab":
@@ -402,6 +422,7 @@ export default function App() {
         : k === "m" && e.shiftKey ? "source-mode"
         : e.code === "KeyO" && e.altKey ? "switch-workspace"
         : k === "o" && e.shiftKey ? "toggle-outline"
+        : k === "l" && e.shiftKey ? "toggle-full-width"
         : e.key === "\\" && e.altKey ? "split-right"
         : e.key === "\\" ? "toggle-sidebar"
         : k === "n" && !e.shiftKey ? "new-note"
@@ -484,6 +505,13 @@ export default function App() {
       <button title="Markdown source (⌘⇧M)" onClick={toggleSource} className={iconBtn(!!focusedPane && sourcePanes.has(focusedPane.id))}>
         <Code2 size={16} strokeWidth={1.75} />
       </button>
+      <button
+        title="Full width (⌘⇧L)"
+        onClick={() => toggleWide(currentPath)}
+        className={iconBtn(!!currentPath && wideNotes.has(currentPath))}
+      >
+        <MoveHorizontal size={16} strokeWidth={1.75} />
+      </button>
       <button title="Outline (⌘⇧O)" onClick={toggleOutline} className={iconBtn(outlineOpen)}>
         <TableOfContents size={16} strokeWidth={1.75} />
       </button>
@@ -552,6 +580,8 @@ export default function App() {
                   links={links}
                   onEditor={onEditorFor(pane.id)}
                   onStatus={onStatusFor(pane.id)}
+                  wide={wideNotes.has(path)}
+                  onToggleWide={() => toggleWide(path)}
                 />
               ) : (
                 <div className="flex h-full flex-col items-center justify-center gap-2 text-sm text-neutral-400">

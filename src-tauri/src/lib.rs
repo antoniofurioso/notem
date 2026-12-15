@@ -236,6 +236,7 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         &[
             &item("toggle-sidebar", "Toggle Sidebar", Some("CmdOrCtrl+Backslash"))?,
             &item("toggle-outline", "Outline", Some("CmdOrCtrl+Shift+O"))?,
+            &item("toggle-full-width", "Full Width", Some("CmdOrCtrl+Shift+L"))?,
             &item("source-mode", "Markdown Source", Some("CmdOrCtrl+Shift+M"))?,
             &PredefinedMenuItem::separator(app)?,
             &item("split-right", "Split Right", Some("CmdOrCtrl+Alt+Backslash"))?,

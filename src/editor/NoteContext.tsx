@@ -8,6 +8,9 @@ export type NoteCtx = {
   paths: string[];
   open: (path: string, newTab: boolean) => void;
   openUrl: (url: string) => void;
+  /** note shown edge to edge instead of the 720px column */
+  wide?: boolean;
+  toggleWide?: () => void;
 };
 
 export const NoteContext = createContext<NoteCtx | null>(null);

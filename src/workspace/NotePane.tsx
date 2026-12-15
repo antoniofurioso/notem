@@ -25,10 +25,13 @@ type Props = {
   links: LinkHandlers;
   onEditor: (e: Editor | null) => void;
   onStatus: (s: SaveStatus) => void;
+  wide: boolean;
+  onToggleWide: () => void;
 };
 
 /** One open note inside a pane: editor (or Markdown source), autosave and conflict banner. */
-export function NotePane({ path, sourceMode, jump, links, onEditor, onStatus }: Props) {
+export function NotePane({ path, sourceMode, jump, links, onEditor, onStatus, wide, onToggleWide }: Props) {
+  const col = wide ? "max-w-none" : "max-w-[720px]";
   const note = useNoteFile(path);
 
   useEffect(() => onStatus(note.status), [note.status, onStatus]);
@@ -40,7 +43,7 @@ export function NotePane({ path, sourceMode, jump, links, onEditor, onStatus }: 
   return (
     <>
       {note.conflict && (
-        <div className="sticky top-0 z-10 mx-auto flex w-full max-w-[720px] items-center gap-3 rounded-lg border border-amber-500/30 bg-amber-50 px-3 py-2 text-[13px] dark:bg-amber-950">
+        <div className={`sticky top-0 z-10 mx-auto flex w-full ${col} items-center gap-3 rounded-lg border border-amber-500/30 bg-amber-50 px-3 py-2 text-[13px] dark:bg-amber-950`}>
           <span className="flex-1">
             {note.conflict.kind === "changed"
               ? "This note was changed by another app while you had unsaved edits."
@@ -57,11 +60,11 @@ export function NotePane({ path, sourceMode, jump, links, onEditor, onStatus }: 
         </div>
       )}
       {sourceMode ? (
-        <div className="mx-auto h-full max-w-[720px] px-[clamp(20px,6%,48px)] pb-8">
+        <div className={`mx-auto h-full ${col} px-[clamp(20px,6%,48px)] pb-8`}>
           <PlainEditor key={note.version} path={path} value={note.content} onChange={note.change} />
         </div>
       ) : (
-        <div className="mx-auto max-w-[720px] px-[clamp(20px,6%,48px)] pt-6">
+        <div className={`mx-auto ${col} px-[clamp(20px,6%,48px)] pt-6`}>
           <NoteEditor
             key={note.version}
             path={path}
@@ -74,7 +77,7 @@ export function NotePane({ path, sourceMode, jump, links, onEditor, onStatus }: 
             embedSrc={(t) => links.embedSrc(t, path)}
             jumpTo={jump}
             onEditor={onEditor}
-            ctx={{ path, root: links.root, paths: links.paths, open: links.openPath, openUrl: links.openUrl }}
+            ctx={{ path, root: links.root, paths: links.paths, open: links.openPath, openUrl: links.openUrl, wide, toggleWide: onToggleWide }}
           />
         </div>
       )}
