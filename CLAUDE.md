@@ -75,7 +75,7 @@ notem/
 ```
 
 ## Build and release
-- Development: `npm install`, then `npm run tauri dev`. You need Rust (from rustup), Node 20+ and the Xcode Command Line Tools.
+- Development: `pnpm install`, then `pnpm tauri dev`. You need Rust (from rustup), Node 20+ and the Xcode Command Line Tools.
 - Release: GitHub Actions with `tauri-apps/tauri-action` builds a universal macOS `.dmg` when a `v*` tag is pushed, and attaches it to a GitHub Release.
 - The app isn't signed at first. The README must explain the first launch: right-click → Open, or `xattr -dr com.apple.quarantine /Applications/Notem.app`.
 - Later: an Apple Developer ID for signing and notarizing, a Homebrew cask, and auto-updates through the Tauri updater.

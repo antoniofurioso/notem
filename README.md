@@ -97,11 +97,11 @@ Needs [Rust](https://rustup.rs), Node 20+ and the Xcode Command Line Tools.
 ```bash
 git clone https://github.com/antoniofurioso/notem.git
 cd notem
-npm install
-npm run tauri dev
+pnpm install
+pnpm tauri dev
 ```
 
-Local app build: `npm run app` (puts `Notem.app` in `src-tauri/target/release/bundle/macos/`, no signing key needed). Tests: `npm test` (Markdown round-trip) and `cd src-tauri && cargo test`.
+Local app build: `pnpm app` (puts `Notem.app` in `src-tauri/target/release/bundle/macos/`, no signing key needed). Tests: `pnpm test` (Markdown round-trip) and `cd src-tauri && cargo test`.
 
 ### Releasing
 
